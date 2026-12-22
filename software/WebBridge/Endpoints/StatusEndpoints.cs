@@ -4,9 +4,11 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using SigCoreCommon;
 using SigCoreCommon.Payloads;
+using SigCoreCommon.Update;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 internal static class StatusEndpoints {
     public static void Map(WebApplication app, CoreState cache) {
@@ -136,6 +138,27 @@ internal static class StatusEndpoints {
         
             try {
                 JObject status = await core.GetStatusAsync();
+                // The boot ID changes only after an OS reboot, not a service restart.
+                try {
+                    string bootId = File.ReadAllText("/proc/sys/kernel/random/boot_id").Trim();
+                    if (Guid.TryParse(bootId, out _)) status["bootId"] = bootId;
+                } catch (IOException) { }
+                  catch (UnauthorizedAccessException) { }
+
+                if (status["sections"] is JArray sections) {
+                    JObject? sigcore = sections.OfType<JObject>()
+                        .FirstOrDefault(s => s.Value<string>("section") == "SigCore");
+                    var items = sigcore?["items"] as JArray;
+                    string? ReadItem(string label) => items?.OfType<JObject>()
+                        .FirstOrDefault(i => i.Value<string>("label") == label)?.Value<string>("data");
+                    JObject? update = UpdateRuntimeStatus.Read(ReadItem("Version") ?? "", ReadItem("Revision") ?? "");
+                    sections.Add(new JObject {
+                        ["section"] = "Software Updates",
+                        ["items"] = new JArray(
+                            new JObject { ["label"] = "Update Status", ["data"] = update?.Value<string>("status") ?? "Waiting for updater status" },
+                            new JObject { ["label"] = "Available Version", ["data"] = update?.Value<string>("availableVersion") ?? "Unavailable" })
+                    });
+                }
         
                 return Results.Text(
                     status.ToString(Formatting.None),

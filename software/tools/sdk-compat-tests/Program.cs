@@ -1,6 +1,7 @@
 using SigCoreCommon;
 using SigCoreServer;
 using Newtonsoft.Json.Linq;
+using SigCoreCommon.Update;
 
 static void Check(bool value, string message)
 {
@@ -139,6 +140,35 @@ for (int n = 0; n <= SubscriptionDelivery.MaxPending; n++)
     await slowSubscription.PublishAsync(firstDelta);
 Check(!slowSession.IsConnected && !await slowSubscription.SendInitialAsync(baseline),
     "A stalled initial subscription is disconnected rather than dropping deltas");
+
+Check(UpdateRuntimeStatus.Compare("3.0.0", "2.0.29") == UpdateVersionRelation.Older,
+    "Older major feed cannot trigger automatic downgrade");
+Check(UpdateRuntimeStatus.Compare("3.0.2", "3.0.1") == UpdateVersionRelation.Older,
+    "Older same-major feed cannot trigger automatic downgrade");
+Check(UpdateRuntimeStatus.Compare("3.0.0", "3.0.0") == UpdateVersionRelation.Current,
+    "Equal release requires no update");
+Check(UpdateRuntimeStatus.Compare("3.0.0", "4.0.0") == UpdateVersionRelation.NewMajor,
+    "New major requires manual installer");
+Check(UpdateRuntimeStatus.Compare("3.0.0", "3.0.1") == UpdateVersionRelation.NewerCompatible,
+    "Newer compatible release remains eligible");
+Check(UpdateRuntimeStatus.Compare("3.0.0", "invalid") == UpdateVersionRelation.Invalid,
+    "Malformed version is ineligible");
+string statusPath = Path.Combine(Path.GetTempPath(), "sigcore-status-" + Guid.NewGuid().ToString("N") + ".json");
+try {
+    Check(UpdateRuntimeStatus.Read("3.0.0", "revB", statusPath) == null, "Absent update status is not fabricated");
+    UpdateRuntimeStatus.Publish("3.0.0", "revB", "Up to date", "None", statusPath);
+    Check(UpdateRuntimeStatus.Read("3.0.0", "revB", statusPath)?.Value<string>("status") == "Up to date",
+        "Update status is published and read atomically");
+    Check(UpdateRuntimeStatus.Read("2.0.29", "revB", statusPath) == null &&
+          UpdateRuntimeStatus.Read("3.0.0", "revA", statusPath) == null,
+        "Update status from other releases or revisions is rejected");
+    var expired = JObject.Parse(File.ReadAllText(statusPath));
+    expired["updatedUnixSeconds"] = DateTimeOffset.UtcNow.AddHours(-1).ToUnixTimeSeconds();
+    File.WriteAllText(statusPath, expired.ToString());
+    Check(UpdateRuntimeStatus.Read("3.0.0", "revB", statusPath) == null, "Expired update status is rejected");
+    File.WriteAllText(statusPath, "malformed");
+    Check(UpdateRuntimeStatus.Read("3.0.0", "revB", statusPath) == null, "Malformed update status is rejected");
+} finally { File.Delete(statusPath); }
 
 sealed class SnapshotTestSession : ISession {
     public uint SessionID { get; set; }

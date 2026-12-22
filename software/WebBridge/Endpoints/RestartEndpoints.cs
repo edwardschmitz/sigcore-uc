@@ -18,17 +18,25 @@ internal static class RestartEndpoints {
                     }
                 };
                 process.StartInfo.ArgumentList.Add("-n");
-                process.StartInfo.ArgumentList.Add("/usr/bin/systemctl");
-                process.StartInfo.ArgumentList.Add("reboot");
-                process.StartInfo.ArgumentList.Add("--no-block");
+                // A separate systemd timer survives this HTTP request and lets
+                // PHP and the browser receive acknowledgment before shutdown.
+                // The fixed unit name also prevents simultaneous reboot timers.
+                foreach (string arg in new[] {
+                    "/usr/bin/systemd-run", "--unit=sigcore-web-restart",
+                    "--on-active=5s", "--timer-property=AccuracySec=1s", "--collect",
+                    "/usr/bin/systemctl", "reboot", "--no-block"
+                }) process.StartInfo.ArgumentList.Add(arg);
                 if (!process.Start()) throw new InvalidOperationException("Unable to start reboot command.");
-                string stderr = await process.StandardError.ReadToEndAsync();
+                var stderrTask = process.StandardError.ReadToEndAsync();
+                var stdoutTask = process.StandardOutput.ReadToEndAsync();
                 await process.WaitForExitAsync();
+                string stderr = await stderrTask;
+                await stdoutTask;
                 if (process.ExitCode != 0) {
                     state.log.Error("Maintenance", "RestartFailed", $"OS reboot command exited {process.ExitCode}: {stderr}", "RestartEndpoints.cs");
-                    return Results.Json(new { error = "OS rejected restart command. Check WebBridge permissions." }, statusCode: 500);
+                    return Results.Json(new { accepted = false, error = "OS could not schedule restart. Check WebBridge permissions or an existing restart request." }, statusCode: 500);
                 }
-                state.log.Info("Maintenance", "RestartRequested", "OS accepted reboot request", "RestartEndpoints.cs");
+                state.log.Info("Maintenance", "RestartRequested", "OS scheduled reboot in five seconds", "RestartEndpoints.cs");
                 return Results.Json(new { accepted = true });
             } catch (Exception ex) {
                 state.log.Error("Maintenance", "RestartFailed", ex.ToString(), "RestartEndpoints.cs");

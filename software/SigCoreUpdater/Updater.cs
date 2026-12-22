@@ -42,6 +42,7 @@ namespace SigCoreUpdater {
 
             while (!token.IsCancellationRequested) {
                 try {
+                    PublishStatus(currentConfig, "Checking for updates", "Unavailable");
                     await CheckAndPrepareUpdateAsync(
                         currentConfig,
                         deviceConfig,
@@ -51,6 +52,7 @@ namespace SigCoreUpdater {
                 } catch (OperationCanceledException) when (token.IsCancellationRequested) {
                     break;
                 } catch (Exception ex) {
+                    PublishStatus(currentConfig, "Update check or preparation failed", "Unavailable");
                     log.Error(
                         "Update",
                         "PreparationFailed",
@@ -66,6 +68,14 @@ namespace SigCoreUpdater {
                 } catch (OperationCanceledException) when (token.IsCancellationRequested) {
                     break;
                 }
+            }
+        }
+
+        private void PublishStatus(ReleaseConfig config, string status, string available) {
+            try {
+                UpdateRuntimeStatus.Publish(config.Version, config.Revision, status, available);
+            } catch (Exception ex) {
+                log.Warn("Update", "StatusWriteFailed", $"Unable to publish update status: {ex.Message}");
             }
         }
 
@@ -90,6 +100,7 @@ namespace SigCoreUpdater {
                     manifestLocal,
                     manifestSigLocal,
                     PublicKeyPath)) {
+                PublishStatus(currentConfig, "Manifest verification failed", "Unavailable");
                 return;
             }
 
@@ -105,6 +116,7 @@ namespace SigCoreUpdater {
                     "Update",
                     "HardwareRevisionMismatch",
                     "Manifest hardware revision does not match this release.");
+                PublishStatus(currentConfig, "Hardware revision mismatch", "Unavailable");
                 return;
             }
 
@@ -113,41 +125,41 @@ namespace SigCoreUpdater {
                     "Update",
                     "ManifestInvalid",
                     "Manifest does not describe a usable target release.");
+                PublishStatus(currentConfig, "Invalid update manifest", "Unavailable");
                 return;
             }
 
             ManifestModel.VersionEntry target = decision.Target;
             string targetVersion = target.Version;
 
-            if (!Version.TryParse(currentConfig.Version, out Version installedVersion) ||
-                !Version.TryParse(targetVersion, out Version availableVersion)) {
-                log.Warn(
-                    "Update",
-                    "InvalidVersion",
-                    $"Unable to compare installed version {currentConfig.Version} with available version {targetVersion}.");
-                return;
-            }
-
-            // Automatic updates are confined to the currently installed major
-            // version. Crossing a major-version boundary is a deliberate manual
-            // system upgrade because it may include Launcher, OS, service, or
-            // other compatibility changes outside the normal release payload.
-            if (availableVersion.Major != installedVersion.Major) {
-                log.Warn(
-                    "Update",
-                    "ManualMajorUpgradeRequired",
-                    $"Automatic update blocked. Installed version is {currentConfig.Version}; " +
-                    $"available version is {targetVersion}. A manual system upgrade is required " +
-                    $"before {availableVersion.Major}.x automatic updates can resume.");
-                return;
+            switch (UpdateRuntimeStatus.Compare(currentConfig.Version, targetVersion)) {
+                case UpdateVersionRelation.Invalid:
+                    log.Warn("Update", "InvalidVersion",
+                        $"Unable to compare installed version {currentConfig.Version} with published version {targetVersion}.");
+                    PublishStatus(currentConfig, "Invalid release version", "Unavailable");
+                    return;
+                case UpdateVersionRelation.Older:
+                    // Never stage an older release, including within the same major.
+                    PublishStatus(currentConfig, $"No update; published release {targetVersion} is older", "None");
+                    return;
+                case UpdateVersionRelation.Current:
+                    PublishStatus(currentConfig, "Up to date", "None");
+                    return;
+                case UpdateVersionRelation.NewMajor:
+                    log.Warn("Update", "ManualMajorUpgradeRequired",
+                        $"Automatic update blocked. Installed version is {currentConfig.Version}; " +
+                        $"published version is {targetVersion}. Use the major upgrade installer.");
+                    PublishStatus(currentConfig, "Major upgrade requires installer", targetVersion);
+                    return;
             }
 
             ReleaseEntry existing = releaseStore.FindVersion(targetVersion);
-
             if (existing != null && existing.Disposition != ReleaseDisposition.Staging) {
+                PublishStatus(currentConfig, $"Release {existing.Disposition}", targetVersion);
                 return;
             }
 
+            PublishStatus(currentConfig, "Preparing update", targetVersion);
             if (existing == null) {
                 releaseStore.AddVersion(targetVersion, ReleaseDisposition.Staging);
             } else {
@@ -198,6 +210,7 @@ namespace SigCoreUpdater {
             );
 
             releaseStore.SetDisposition(targetVersion, ReleaseDisposition.Ready);
+            PublishStatus(currentConfig, "Update ready", targetVersion);
 
             log.Info(
                 "Update",

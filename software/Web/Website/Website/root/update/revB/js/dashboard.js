@@ -116,7 +116,9 @@
   };
   const setNetwork = status => {
     const eth = activeEthernet(status);
-    show('net-hostname',eth?.hostname);
+    const hostname = eth?.hostname ?? field(status,[],['Hostname','Host Name'],shared('hostname'));
+    show('net-hostname',hostname);
+    show('device-hostname',hostname ?? 'Hostname unavailable');
     show('net-ip',eth?.ip);
     show('net-subnet',eth?.subnet);
     show('net-gateway',eth?.gateway);
@@ -150,7 +152,7 @@
     inFlight = true;
     const alert=$('dashboard-alert');
     try{
-      const result=await Promise.allSettled([get('/configuration/api/status.php'),get('/configuration/api/connection.php')]);
+      const result=await Promise.allSettled([get('/api/status.php'),get('/api/connection.php')]);
       if(result[1].status==='fulfilled'){
         const c=result[1].value;connected=c.connected===true || String(c.state).toLowerCase()==='connected';
       } else connected=null;

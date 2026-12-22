@@ -116,7 +116,9 @@
   };
   const setNetwork = status => {
     const eth = activeEthernet(status);
-    show('net-hostname',eth?.hostname);
+    const hostname = eth?.hostname ?? field(status,[],['Hostname','Host Name'],shared('hostname'));
+    show('net-hostname',hostname);
+    show('device-hostname',hostname ?? 'Hostname unavailable');
     show('net-ip',eth?.ip);
     show('net-subnet',eth?.subnet);
     show('net-gateway',eth?.gateway);

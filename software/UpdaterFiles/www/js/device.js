@@ -59,16 +59,18 @@
     }
   }
   const original={};
+  function applyStatus(status){
+    statusText('update-version',findItem(status,['Version','Software Version']));
+    statusText('update-revision',findItem(status,['Revision','Hardware Revision']));
+    statusText('update-status',findItem(status,['Update Status']));
+    statusText('update-available',findItem(status,['Available Version']));
+    $('device-error').hidden=true;
+    statusText('device-last-updated','Updated '+new Date().toLocaleTimeString());
+  }
   async function refreshStatus(){
     const button=$('refresh-status'); button.disabled=true;
     try {
-      const status=await fetchJson('/configuration/api/status.php');
-      statusText('update-version',findItem(status,['Version','Software Version']));
-      statusText('update-revision',findItem(status,['Revision','Hardware Revision']));
-      statusText('update-status',findItem(status,['Update Status']));
-      statusText('update-available',findItem(status,['Available Version']));
-      $('device-error').hidden=true;
-      statusText('device-last-updated','Updated '+new Date().toLocaleTimeString());
+      applyStatus(await fetchJson('/configuration/api/status.php'));
     } catch(e){$('device-error').textContent='Device status unavailable: '+e.message;$('device-error').hidden=false;}
     finally{button.disabled=false;}
   }
@@ -173,21 +175,60 @@
     } catch(e) { message('backup-result', 'Restore failed: '+e.message, true); }
     finally { button.disabled=false; }
   });
+  // A disconnected HTTP request is not proof of a failed restart.
+  // Establish the OS boot ID before the POST, then wait for a new boot ID.
+  const restartRequest = async (url, options={}) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch(url, {cache:'no-store', ...options, signal:controller.signal});
+      return {ok:response.ok, data:await response.json()};
+    } finally { clearTimeout(timer); }
+  };
+  const statusUrl = '/configuration/api/status.php';
+  const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
   $('restart-device').addEventListener('click', async () => {
     if (!confirm('Restart this SigCore UC device? All device connections will be interrupted.')) return;
     const button = $('restart-device');
+    if (button.disabled) return;
     button.disabled = true;
     try {
-      const result = await fetchJson('/configuration/api/restart.php', {method:'POST'});
-      if (!result.accepted) throw Error('Restart was not accepted.');
-      button.textContent = 'Restart requested';
-      $('device-error').textContent = 'Restart requested. Reconnect or reload this page after the device starts again.';
-      $('device-error').hidden = false;
-    } catch (e) {
-      $('device-error').textContent = 'Restart failed: ' + e.message;
-      $('device-error').hidden = false;
-      button.disabled = false;
-    }
+      let before;
+      try {
+        const response = await restartRequest(statusUrl);
+        if (response.ok) before = response.data.bootId;
+      } catch {}
+      if (typeof before !== 'string' || !before) {
+        message('restart-result','Cannot verify the current boot ID. Restart not requested.',true);
+        return;
+      }
+      message('restart-result','Requesting restart…');
+      let result;
+      try {
+        result = await restartRequest('/configuration/api/restart.php', {method:'POST'});
+      } catch {}
+      if (result?.data?.accepted === false) {
+        message('restart-result',result.data.error || 'Restart was rejected.',true);
+        return;
+      }
+      message('restart-result',result?.ok && result.data?.accepted === true
+        ? 'Restart scheduled. Waiting for the device…'
+        : 'Restart response lost. Checking whether the device restarted…');
+      const deadline = Date.now() + 180000;
+      while (Date.now() < deadline) {
+        await delay(2000);
+        try {
+          const response = await restartRequest(statusUrl);
+          if (response.ok && typeof response.data.bootId === 'string' &&
+              response.data.bootId && response.data.bootId !== before) {
+            applyStatus(response.data);
+            message('restart-result','Device restarted and reconnected.');
+            return;
+          }
+        } catch {}
+      }
+      message('restart-result','Restart could not be confirmed. Check device connectivity before retrying.',true);
+    } finally { button.disabled = false; }
   });
   $('refresh-status').addEventListener('click',refreshStatus);
   void refreshStatus();
