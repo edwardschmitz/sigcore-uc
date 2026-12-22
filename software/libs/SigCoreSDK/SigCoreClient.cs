@@ -5,14 +5,17 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using static SigCoreCommon.A_IN;
 
 namespace SigCoreCommon {
     public class SigCoreClient : ISession {
         private readonly IDispatcher _dispatcher;
         private readonly SemaphoreSlim _sendLock = new SemaphoreSlim(1, 1);
         private readonly object _connectionSync = new object();
-        private readonly Log _log = new Log();
+        private readonly ClientDiagnosticLog _log = new ClientDiagnosticLog();
+        private readonly object _connectFailureLogSync = new object();
+        private string _lastConnectFailure = string.Empty;
+        private DateTime _lastConnectFailureLogUtc = DateTime.MinValue;
+        private int _suppressedConnectFailures;
 
         private DateTime _lastReceiveActivity = DateTime.UtcNow;
 
@@ -28,6 +31,11 @@ namespace SigCoreCommon {
 
         private long _connectionGeneration = 0;
 
+        // Diagnostics only: correlate a rejected send with a later inbound message
+        // from the SAME connection generation, without reconnecting or probing again.
+        private long _pendingRejectedSendGeneration = -1;
+        private DateTime _pendingRejectedSendUtc = DateTime.MinValue;
+
         private uint sessionID = 0;
 
         public event Action<string> ConnectionLost;
@@ -35,28 +43,14 @@ namespace SigCoreCommon {
         public string IPAddress { get; private set; } = "";
         public bool isCommander { get; private set; } = false;
 
+        // Report whether this client currently owns an active transport generation.
+        // Actual transport failures are detected by the receive loop, send I/O,
+        // and heartbeat, which close the generation and notify SigCoreSystem.
+        // Do not probe socket readability here: another thread is receiving data.
         public bool IsConnected {
             get {
-                TcpClient client;
-
                 lock (_connectionSync) {
-                    client = _client;
-                }
-
-                try {
-                    if (client == null || client.Client == null)
-                        return false;
-
-                    if (!client.Client.Connected)
-                        return false;
-
-                    bool disconnected =
-                        client.Client.Poll(0, SelectMode.SelectRead) &&
-                        client.Client.Available == 0;
-
-                    return !disconnected;
-                } catch {
-                    return false;
+                    return _client != null && _writer != null;
                 }
             }
         }
@@ -140,6 +134,11 @@ namespace SigCoreCommon {
                         generation,
                         watchdogCts.Token));
 
+                lock (_connectFailureLogSync) {
+                    _lastConnectFailure = string.Empty;
+                    _suppressedConnectFailures = 0;
+                }
+
                 _log.Info(
                     "Connection",
                     "Connected",
@@ -147,10 +146,7 @@ namespace SigCoreCommon {
 
                 return true;
             } catch (Exception ex) {
-                _log.Warn(
-                    "Connection",
-                    "ConnectFailure",
-                    $"Connection to SigCore failed: {ex.Message}");
+                LogConnectFailure(ipAddress, port, ex);
 
                 SafeDispose(
                     client,
@@ -162,6 +158,43 @@ namespace SigCoreCommon {
 
                 return false;
             }
+        }
+
+        // Include the attempted endpoint and socket error (if any), but avoid
+        // filling the event log with the same managed-reconnect failure each second.
+        private void LogConnectFailure(string address, int port, Exception exception) {
+            SocketException socketError = null;
+            for (Exception current = exception; current != null; current = current.InnerException) {
+                if (current is SocketException socket) {
+                    socketError = socket;
+                    break;
+                }
+            }
+
+            string detail = $"{exception.GetType().Name}: {exception.Message}";
+            if (socketError != null)
+                detail += $" [SocketError={socketError.SocketErrorCode}, NativeError={socketError.NativeErrorCode}]";
+
+            string key = $"{address}:{port} | {detail}";
+            int suppressed;
+            var now = DateTime.UtcNow;
+            lock (_connectFailureLogSync) {
+                if (key == _lastConnectFailure &&
+                    now - _lastConnectFailureLogUtc < TimeSpan.FromSeconds(30)) {
+                    ++_suppressedConnectFailures;
+                    return;
+                }
+                suppressed = _suppressedConnectFailures;
+                _suppressedConnectFailures = 0;
+                _lastConnectFailure = key;
+                _lastConnectFailureLogUtc = now;
+            }
+
+            string previous = suppressed == 0
+                ? string.Empty
+                : $" ({suppressed} repeated connection failures suppressed)";
+            _log.Warn("Connection", "ConnectFailure",
+                $"Connection to SigCore at {address}:{port} failed: {detail}{previous}");
         }
 
         // -------------------------------------------------------------
@@ -209,6 +242,7 @@ namespace SigCoreCommon {
 
                     try {
                         request = SigCoreProtocol.Decode(line);
+                        LogInboundAfterRejectedSend(generation);
                     } catch (Exception ex) {
                         _log.Error(
                             "Protocol",
@@ -290,8 +324,13 @@ namespace SigCoreCommon {
                 generation = _connectionGeneration;
             }
 
-            if (writer == null || !IsConnected)
+            // A current writer is sufficient to attempt a send. The generation
+            // check below rejects stale writers, and real write failures notify
+            // the managed connection owner through EndCurrentConnection.
+            if (writer == null) {
+                LogRejectedSend("WriterNull", generation, writer);
                 throw new IOException("SigCore client is not connected.");
+            }
 
             string encoded = SigCoreProtocol.Encode(msg);
 
@@ -324,6 +363,75 @@ namespace SigCoreCommon {
             } finally {
                 _sendLock.Release();
             }
+        }
+
+        // Report failures only. Successful sends are not logged.
+        // This records the exact branch and snapshots the managed connection
+        // generation so we can distinguish false status from actual disposal.
+        private void LogRejectedSend(string reason, long sentGeneration, StreamWriter sentWriter) {
+            long currentGeneration;
+            bool writerIsCurrent;
+            bool currentWriterExists;
+            bool currentClientExists;
+            DateTime lastReceiveUtc;
+            DateTime rejectedUtc = DateTime.UtcNow;
+            string address;
+
+            lock (_connectionSync) {
+                currentGeneration = _connectionGeneration;
+                writerIsCurrent = sentWriter != null && ReferenceEquals(sentWriter, _writer);
+                currentWriterExists = _writer != null;
+                currentClientExists = _client != null;
+                lastReceiveUtc = _lastReceiveActivity;
+                address = IPAddress;
+
+                // If inbound protocol traffic resumes on this same generation,
+                // emit a second diagnostic. Do not change connection state.
+                if (writerIsCurrent && sentGeneration == currentGeneration) {
+                    _pendingRejectedSendGeneration = sentGeneration;
+                    _pendingRejectedSendUtc = rejectedUtc;
+                }
+            }
+
+            string managedState = _dispatcher is SigCoreSystem system
+                ? system.ConnectionState.ToString()
+                : "Unknown";
+            long lastReceiveAgeMs = Math.Max(0,
+                (long)(rejectedUtc - lastReceiveUtc).TotalMilliseconds);
+
+            _log.Warn(
+                "Connection",
+                "SendRejectedDiagnostic",
+                $"Reason={reason}; Endpoint={address}; " +
+                $"SendGeneration={sentGeneration}; CurrentGeneration={currentGeneration}; " +
+                $"WriterCurrent={writerIsCurrent}; WriterPresent={currentWriterExists}; " +
+                $"ClientPresent={currentClientExists}; ManagedState={managedState}; " +
+                $"LastReceiveAgeMs={lastReceiveAgeMs}.");
+        }
+
+        // A valid message decoded after a rejection on the same generation
+        // shows that the receive loop was still processing protocol traffic.
+        private void LogInboundAfterRejectedSend(long generation) {
+            if (Volatile.Read(ref _pendingRejectedSendGeneration) != generation)
+                return;
+
+            DateTime rejectedUtc;
+            lock (_connectionSync) {
+                if (_pendingRejectedSendGeneration != generation ||
+                    _connectionGeneration != generation)
+                    return;
+
+                rejectedUtc = _pendingRejectedSendUtc;
+                _pendingRejectedSendGeneration = -1;
+            }
+
+            long elapsedMs = Math.Max(0,
+                (long)(DateTime.UtcNow - rejectedUtc).TotalMilliseconds);
+            _log.Warn(
+                "Connection",
+                "InboundAfterRejectedSend",
+                $"Valid inbound protocol message decoded after rejected send " +
+                $"on SAME connection generation {generation}; DelayMs={elapsedMs}.");
         }
 
         public Task Send(SigCoreMessage message) {

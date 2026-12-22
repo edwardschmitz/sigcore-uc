@@ -1,6 +1,5 @@
 ﻿using Newtonsoft.Json.Linq;
 using System;
-using static SigCoreCommon.HardwareManager;
 
 namespace SigCoreCommon.Payloads {
 

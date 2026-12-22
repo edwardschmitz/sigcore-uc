@@ -4,6 +4,7 @@
 (() => {
   'use strict';
   const links = [
+    ['Main Menu', '/'],
     ['Dashboard', 'index.html'],
     ['Control', 'control.html'],
     ['Chart Recorder', 'chart-recorder.html'],
@@ -19,7 +20,7 @@
     header.replaceChildren();
     const brand = document.createElement('a');
     brand.className = 'site-brand';
-    brand.href = 'index.html';
+    brand.href = '/configuration/';
     brand.setAttribute('aria-label','SigCore UC Dashboard');
     const logo = document.createElement('img');
     logo.src = '/images/en-z-em-logo.png';
@@ -41,7 +42,7 @@
     nav.setAttribute('aria-label','Device navigation');
     for (const [label,url] of links) {
       const a = document.createElement('a');
-      a.href = url;
+      a.href = url.startsWith('/') ? url : '/configuration/'+url;
       a.textContent = label;
       if (current === url) a.setAttribute('aria-current','page');
       nav.append(a);
@@ -54,7 +55,7 @@
   // Status is optional: the common shell always works even when Core is offline.
   // One lightweight status request on page load, not ongoing configuration polling.
   if (header) {
-    fetch('/api/status.php', {cache:'no-store'})
+    fetch('/configuration/api/status.php', {cache:'no-store'})
       .then(r => { if(!r.ok) throw new Error('Status unavailable'); return r.json(); })
       .then(data => {
         const normalized = key => String(key).replace(/[^a-z0-9]/gi,'').toLowerCase();

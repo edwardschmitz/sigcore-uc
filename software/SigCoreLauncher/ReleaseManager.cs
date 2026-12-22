@@ -11,9 +11,18 @@ namespace SigCoreLauncher {
         public const string CurrentLinkPath = "/opt/sigcore/current";
 
         private readonly ReleaseStateStore stateStore;
+        private readonly int installedMajor;
 
-        public ReleaseManager(ReleaseStateStore stateStore) {
+        public ReleaseManager(ReleaseStateStore stateStore)
+            : this(stateStore, typeof(ReleaseManager).Assembly.GetName().Version?.Major
+                ?? throw new InvalidOperationException("Missing Launcher version.")) {
+        }
+
+        // The explicit major overload is also used by hardware-independent tests.
+        internal ReleaseManager(ReleaseStateStore stateStore, int installedMajor) {
             this.stateStore = stateStore;
+            if (installedMajor < 1) throw new ArgumentOutOfRangeException(nameof(installedMajor));
+            this.installedMajor = installedMajor;
         }
 
         public ReleaseEntry SelectHighestEligible() {
@@ -33,6 +42,10 @@ namespace SigCoreLauncher {
             }
 
             Version parsedVersion = ParseVersion(release.Version);
+            if (parsedVersion.Major != installedMajor) {
+                throw new InvalidOperationException(
+                    $"Release {release.Version} is outside installed major version {installedMajor}.");
+            }
             string targetDirectory = Path.Combine(VersionsRoot, parsedVersion.ToString());
 
             if (!Directory.Exists(targetDirectory)) {
@@ -62,13 +75,13 @@ namespace SigCoreLauncher {
 
             ReleaseEntry? selected = stateStore
                 .GetVersions()
-                .Where(r => allowedSet.Contains(r.Disposition))
+                .Where(r => allowedSet.Contains(r.Disposition) && ParseVersion(r.Version).Major == installedMajor)
                 .OrderByDescending(r => ParseVersion(r.Version))
                 .FirstOrDefault();
 
             if (selected == null) {
                 throw new InvalidOperationException(
-                    $"No installed release is eligible for selection ({string.Join(", ", allowed)}).");
+                    $"No installed release in major version {installedMajor} is eligible for selection ({string.Join(", ", allowed)}).");
             }
 
             return selected;

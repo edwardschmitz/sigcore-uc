@@ -1,6 +1,5 @@
 ﻿using Newtonsoft.Json.Linq;
 using System;
-using static SigCoreCommon.A_IN;
 
 namespace SigCoreCommon.Payloads {
 
@@ -15,11 +14,11 @@ namespace SigCoreCommon.Payloads {
 
         public static (string Name, int Value)[] CalTypes {
             get {
-                Array values = Enum.GetValues(typeof(CalType));
+                Array values = Enum.GetValues(typeof(AnalogInputCalibrationType));
                 (string, int)[] result = new (string, int)[values.Length];
 
                 for (int i = 0; i < values.Length; i++) {
-                    CalType ct = (CalType)values.GetValue(i);
+                    AnalogInputCalibrationType ct = (AnalogInputCalibrationType)values.GetValue(i);
                     result[i] = (ct.ToString(), (int)ct);
                 }
 
@@ -28,11 +27,11 @@ namespace SigCoreCommon.Payloads {
         }
         public static (string Name, int Value)[] Ranges {
             get {
-                Array values = Enum.GetValues(typeof(A_IN.Range));
+                Array values = Enum.GetValues(typeof(AnalogInputRange));
                 (string, int)[] result = new (string, int)[values.Length];
 
                 for (int i = 0; i < values.Length; i++) {
-                    A_IN.Range r = (A_IN.Range)values.GetValue(i);
+                    AnalogInputRange r = (AnalogInputRange)values.GetValue(i);
                     result[i] = (r.ToString(), (int)r);
                 }
 
@@ -41,11 +40,11 @@ namespace SigCoreCommon.Payloads {
         }
         public static (string Name, int Value)[] DisplayFormats {
             get {
-                Array values = Enum.GetValues(typeof(DisplayFormat));
+                Array values = Enum.GetValues(typeof(AnalogDisplayFormat));
                 (string, int)[] result = new (string, int)[values.Length];
 
                 for (int i = 0; i < values.Length; i++) {
-                    DisplayFormat d = (DisplayFormat)values.GetValue(i);
+                    AnalogDisplayFormat d = (AnalogDisplayFormat)values.GetValue(i);
                     result[i] = (d.ToString(), (int)d);
                 }
 
@@ -90,7 +89,7 @@ namespace SigCoreCommon.Payloads {
             get {
                 JToken token = _root["calType"];
                 if (token == null || token.Type != JTokenType.Integer)
-                    return (int)CalType.mXplusB;
+                    return (int)AnalogInputCalibrationType.mXplusB;
 
                 return token.ToObject<int>();
             }
@@ -101,7 +100,7 @@ namespace SigCoreCommon.Payloads {
             get {
                 JToken token = _root["range"];
                 if (token == null || token.Type != JTokenType.Integer)
-                    return (int)A_IN.Range.Voltage5V;
+                    return (int)AnalogInputRange.Voltage5V;
 
                 return token.ToObject<int>();
             }
@@ -112,7 +111,7 @@ namespace SigCoreCommon.Payloads {
             get {
                 JToken token = _root["display"];
                 if (token == null || token.Type != JTokenType.Integer)
-                    return (int)DisplayFormat.FixedPoint;
+                    return (int)AnalogDisplayFormat.FixedPoint;
 
                 return token.ToObject<int>();
             }

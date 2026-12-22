@@ -178,15 +178,15 @@ namespace ControlPanel.Dialogs {
                  !DialogInputValidation.CommitBindings(this)))
                 return;
 
-            switch ((A_IN.CalType)vm.CalibrationType) {
-                case A_IN.CalType.Polynomial:
+            switch ((AnalogInputCalibrationType)vm.CalibrationType) {
+                case AnalogInputCalibrationType.Polynomial:
                     if (coefficients.Any(c => !TryNumber(c.Text, out _))) {
                         MessageBox.Show(this, "Every polynomial coefficient must be a valid number.", "Calibration", MessageBoxButton.OK, MessageBoxImage.Warning);
                         return;
                     }
                     vm.PolynomialCoefficientsString = string.Join(", ", coefficients.Select(c => c.Text.Trim()));
                     break;
-                case A_IN.CalType.MultiPoint:
+                case AnalogInputCalibrationType.MultiPoint:
                     if (points.Count < 2 || points.Any(p => !TryNumber(p.Input.Text, out _) || !TryNumber(p.Output.Text, out _))) {
                         MessageBox.Show(this, "Enter at least two points with valid numeric input and output values.", "Calibration", MessageBoxButton.OK, MessageBoxImage.Warning);
                         return;
@@ -209,19 +209,19 @@ namespace ControlPanel.Dialogs {
             MxBPanel.Visibility = Visibility.Collapsed;
             PolynomialPanel.Visibility = Visibility.Collapsed;
             MultiPointPanel.Visibility = Visibility.Collapsed;
-            switch ((A_IN.CalType)calType) {
-                case A_IN.CalType.mXplusB:
+            switch ((AnalogInputCalibrationType)calType) {
+                case AnalogInputCalibrationType.mXplusB:
                     MxBPanel.Visibility = Visibility.Visible;
                     FormulaText.Text = "y = m·x + b";
                     break;
-                case A_IN.CalType.Log10:
+                case AnalogInputCalibrationType.Log10:
                     MxBPanel.Visibility = Visibility.Visible;
                     FormulaText.Text = "y = 10^(m·x + b)";
                     break;
-                case A_IN.CalType.MultiPoint:
+                case AnalogInputCalibrationType.MultiPoint:
                     MultiPointPanel.Visibility = Visibility.Visible;
                     break;
-                case A_IN.CalType.Polynomial:
+                case AnalogInputCalibrationType.Polynomial:
                     PolynomialPanel.Visibility = Visibility.Visible;
                     break;
             }

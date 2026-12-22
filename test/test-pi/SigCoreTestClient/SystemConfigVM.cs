@@ -1,6 +1,7 @@
 ﻿using System;
 using System.ComponentModel;
 using static SigCoreCommon.HardwareManager;
+using SamplesPerSecond = SigCoreCommon.SamplesPerSecond;
 
 namespace SigCoreTestClient {
     public class SystemConfigVM : INotifyPropertyChanged {
@@ -60,8 +61,8 @@ namespace SigCoreTestClient {
             set { _useLastKnown = value; OnPropertyChanged(nameof(UseLastKnown)); }
         }
 
-        private Config.SamplesPerSecond _samplingRate;
-        public Config.SamplesPerSecond SamplingRate {
+        private SamplesPerSecond _samplingRate;
+        public SamplesPerSecond SamplingRate {
             get => _samplingRate;
             set { _samplingRate = value; OnPropertyChanged(nameof(SamplingRate)); }
         }
@@ -133,7 +134,7 @@ namespace SigCoreTestClient {
             }
         }
 
-        public Config.SamplesPerSecond[] SamplingRateValues =>
-            (Config.SamplesPerSecond[])Enum.GetValues(typeof(Config.SamplesPerSecond));
+        public SamplesPerSecond[] SamplingRateValues =>
+            (SamplesPerSecond[])Enum.GetValues(typeof(SamplesPerSecond));
     }
 }

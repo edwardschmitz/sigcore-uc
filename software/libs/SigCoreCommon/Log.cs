@@ -27,8 +27,6 @@ namespace SigCoreCommon {
     /// </summary>
     public sealed class Log {
         private const string PropertiesPath = "/opt/sigcore/properties.json";
-        private const string FallbackDirectory = "/tmp/sigcore-log";
-        private const string FallbackPath = "/tmp/sigcore-log/log.txt";
 
         private const int SessionHeartbeatSeconds = 10;
         private const int SessionStaleSeconds = 60;
@@ -38,10 +36,13 @@ namespace SigCoreCommon {
 
         private static readonly object InitializationLock = new object();
         private static readonly object SessionLock = new object();
-        private static readonly object FallbackLock = new object();
         private static readonly object WorkerLock = new object();
         private static readonly object DatabaseStateLock = new object();
 
+        private const int MaxPendingWrites = 512;
+        private static int _pendingCount;
+        private static long _droppedRecords;
+        public static long DroppedRecords => Interlocked.Read(ref _droppedRecords);
         private static readonly ConcurrentQueue<LogRecord> PendingWrites =
             new ConcurrentQueue<LogRecord>();
 
@@ -72,7 +73,7 @@ namespace SigCoreCommon {
         ///
         /// The Launcher must pass ownsSession=true. Session creation and all
         /// database access are performed off the application's normal execution
-        /// path. Failure falls back locally and is retried after a cooldown.
+        /// path. Failure drops events without filesystem writes and is retried after a cooldown.
         /// </summary>
         public static void Initialize(string app, bool ownsSession = false) {
             if (string.IsNullOrWhiteSpace(app))
@@ -99,6 +100,10 @@ namespace SigCoreCommon {
                 if (_ownsSession)
                     StartHeartbeat();
 
+                // Route SDK transport diagnostics through this product's event logger.
+                var clientLog = new Log();
+                SigCoreClientDiagnostics.Sink = (level, category, eventName, message, sourceFile) =>
+                    clientLog.Write(level, category, eventName, message, sourceFile);
                 WriteStartupRecord();
             }
         }
@@ -190,6 +195,9 @@ namespace SigCoreCommon {
                 };
 
                 StartWorker();
+                if (Interlocked.Increment(ref _pendingCount) > MaxPendingWrites) {
+                    Interlocked.Decrement(ref _pendingCount); Interlocked.Increment(ref _droppedRecords); return;
+                }
                 PendingWrites.Enqueue(record);
                 WorkerSignal.Set();
             } catch {
@@ -220,8 +228,10 @@ namespace SigCoreCommon {
                 try {
                     WorkerSignal.WaitOne();
 
-                    while (PendingWrites.TryDequeue(out LogRecord record))
+                    while (PendingWrites.TryDequeue(out LogRecord record)) {
+                        Interlocked.Decrement(ref _pendingCount);
                         ProcessRecord(record);
+                    }
                 } catch (Exception ex) {
                     TryWriteDiagnosticFallback(
                         $"Logger worker failure: {ex.GetType().Name}: {ex.Message}");
@@ -248,14 +258,7 @@ namespace SigCoreCommon {
                 MarkDatabaseUnavailable("Database logging", ex);
             }
 
-            TryWriteFallback(
-                record.Timestamp,
-                record.Level,
-                record.App,
-                record.SourceFile,
-                record.Category,
-                record.EventName,
-                record.Message);
+            Interlocked.Increment(ref _droppedRecords); // No device filesystem fallback.
         }
 
         private static bool CanAttemptDatabase() {
@@ -574,58 +577,11 @@ WHERE id = @id;";
             }
         }
 
-        private static void TryWriteFallback(
-            DateTimeOffset timestamp,
-            string level,
-            string app,
-            string sourceFile,
-            string category,
-            string eventName,
-            string message) {
-
-            try {
-                Directory.CreateDirectory(FallbackDirectory);
-
-                string line =
-                    $"{timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} " +
-                    $"[{level}] " +
-                    $"app={OneLine(app)} " +
-                    $"source={OneLine(sourceFile)} " +
-                    $"category={category} " +
-                    $"event={eventName} " +
-                    $"message={message}";
-
-                lock (FallbackLock) {
-                    File.AppendAllText(
-                        FallbackPath,
-                        line + Environment.NewLine,
-                        Encoding.UTF8);
-                }
-            } catch {
-                // Local logging failure is also nonfatal.
-            }
-        }
-
+        // Diagnostics remain volatile. Never write a fallback file or stdout/journal.
+        private static string _lastDatabaseDiagnostic;
+        public static string LastDatabaseDiagnostic => Volatile.Read(ref _lastDatabaseDiagnostic);
         private static void TryWriteDiagnosticFallback(string message) {
-            try {
-                Directory.CreateDirectory(FallbackDirectory);
-
-                string app = string.IsNullOrWhiteSpace(_app) ? "unknown" : _app;
-                string line =
-                    $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff zzz} " +
-                    "[LOGGER-DEBUG] " +
-                    $"app={OneLine(app)} " +
-                    $"message={OneLine(message)}";
-
-                lock (FallbackLock) {
-                    File.AppendAllText(
-                        FallbackPath,
-                        line + Environment.NewLine,
-                        Encoding.UTF8);
-                }
-            } catch {
-                // Debug logging must never affect application operation.
-            }
+            Volatile.Write(ref _lastDatabaseDiagnostic, OneLine(message));
         }
 
         private static string OneLine(string value) {

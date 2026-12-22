@@ -100,28 +100,12 @@ namespace SigCoreServer {
         public uint SessionID { get; set; }
         public bool IsCommander { get; set; }   // client can set this via messages
 
-        public bool IsConnected {
-            get {
-                try {
-                    if (Client == null || Client.Client == null)
-                        return false;
-
-                    // Check if the socket has been closed, reset, or disconnected
-                    if (!Client.Client.Connected)
-                        return false;
-
-                    // Poll(SelectMode.SelectRead) returns true if:
-                    //   - data is available to read, or
-                    //   - the connection has been closed.
-                    // Peek one byte to confirm.
-                    bool disconnected = Client.Client.Poll(0, SelectMode.SelectRead) &&
-                                        (Client.Client.Available == 0);
-                    return !disconnected;
-                } catch {
-                    return false;
-                }
-            }
-        }
+        // The receive loop is the authority on session lifetime. Do not use
+        // Socket.Poll() followed by Available here: the receive loop can consume
+        // data between those checks, making a healthy socket appear disconnected.
+        // A closed session is removed from subscription delivery by Close().
+        // Real transport failures are handled by RunAsync() and Send().
+        public bool IsConnected => Volatile.Read(ref _closed) == 0;
 
         public ClientSession(TcpClient client, uint sessionId, IDispatcher dispatcher) {
             Client = client;

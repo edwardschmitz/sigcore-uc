@@ -7,7 +7,7 @@
     {kind:'di', title:'Digital Inputs', prefix:'DI', count:8, fields:[['name','Name'],['debounce','Debounce'],['inverted','Inverted logic']]},
     {kind:'ai', title:'Analog Inputs', prefix:'AI', count:4, fields:[['name','Name'],['units','Units'],['avgSamples','Averaging'],['precision','Precision'],['calType','Cal Type'],['range','Range'],['display','Display'],['m','Slope (m)'],['b','Offset (b)'],['polyString','Polynomial calibration'],['pieceWiseString','Piecewise calibration']]},
     {kind:'ao', title:'Analog Outputs', prefix:'AO', count:4, fields:[['name','Name'],['units','Units'],['auto','Automatic Mode'],['precision','Precision'],['mode','Mode'],['display','Display'],['voltM','Voltage Scale (m)'],['voltB','Voltage Offset (b)']]},
-    {kind:'pid', title:'PID Controllers', prefix:'PID', count:4, fields:[['title','Title'],['isEnabled','Enabled'],['autoMode','Automatic mode'],['kp','Kp'],['ki','Ki'],['kd','Kd'],['outputMin','Output minimum'],['outputMax','Output maximum'],['pvMin','PV minimum'],['pvMax','PV maximum'],['pvSource','PV source'],['outputDestination','Output destination'],['integralLimit','Integral limit'],['resetOnModeChange','Reset on mode change']]}
+    {kind:'pid', title:'PID Controllers', prefix:'PID', count:4, fields:[['title','Title'],['isEnabled','Enabled'],['autoMode','Automatic mode'],['kp','Kp'],['ki','Ki'],['kd','Kd'],['outputMax','Output maximum'],['outputMin','Output minimum'],['pvMax','PV maximum'],['pvMin','PV minimum'],['pvSource','PV source'],['outputDestination','Output destination'],['integralLimit','Integral limit'],['resetOnModeChange','Reset on mode change']]}
   ];
   const dialog=$('config-dialog'),form=$('config-form'),fields=$('config-fields'),save=$('config-save'),status=$('config-dialog-status');
   let active=null, original=null, dirty=false, busy=false, opening=0;
@@ -46,7 +46,7 @@
     await Promise.all([worker(), worker()]);
   }
   const setStatus=(message,error=false)=>{status.textContent=message;status.classList.toggle('is-error',error)};
-  const api=(kind,index)=>`/api/config.php?kind=${encodeURIComponent(kind)}&channel=${index}`;
+  const api=(kind,index)=>`/configuration/api/config.php?kind=${encodeURIComponent(kind)}&channel=${index}`;
   async function jsonResponse(response){
     const text=await response.text();let data;
     try{data=JSON.parse(text)}catch{throw new Error(`Unexpected API response (HTTP ${response.status})`)}

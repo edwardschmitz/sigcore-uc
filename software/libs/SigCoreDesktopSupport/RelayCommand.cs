@@ -1,8 +1,8 @@
-﻿using System.Windows.Input;
+using System.Windows.Input;
 using System;
 using System.Windows.Threading;
 
-namespace ControlPanel {
+namespace SigCore.DesktopSupport {
     public class RelayCommand : ICommand {
         private readonly Action execute;
         private readonly Func<bool> canExecute;

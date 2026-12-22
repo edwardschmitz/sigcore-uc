@@ -116,6 +116,8 @@ namespace SigCoreUpdateBuilder {
             ReportAction("Copy additional release files");
             CopyDirectory(updaterFilesSrc, tempRoot, rejectExisting: true);
 
+            ValidateNoAutomationPayload(tempRoot);
+
             // Preserve the existing secondary website export used by the repository/hosting workflow.
             string secondaryWebRoot = Path.Combine(
                 repoRoot,
@@ -264,8 +266,30 @@ namespace SigCoreUpdateBuilder {
                     $"Extracted release config.json does not include {modbusBridgeName}.");
             }
 
+            var expectedExecutables = new[] { serverName, bridgeName, updaterName, modbusBridgeName };
+            if (!configuredExecutables.SequenceEqual(expectedExecutables, StringComparer.Ordinal)) {
+                throw new InvalidDataException("Extracted release config.json contains unexpected executables.");
+            }
+            ValidateNoAutomationPayload(root);
+
             Console.WriteLine("  Release payload validation passed.");
         }
+        private static void ValidateNoAutomationPayload(string root) {
+            foreach (var entry in Directory.EnumerateFileSystemEntries(root, "*", SearchOption.AllDirectories)) {
+                var component = Path.GetFileName(entry);
+                if (component.Equals("AutomationService", StringComparison.OrdinalIgnoreCase)
+                    || component.StartsWith("AutomationService.", StringComparison.OrdinalIgnoreCase)
+                    || component.Equals("automation", StringComparison.OrdinalIgnoreCase)
+                    || component.Equals("operator", StringComparison.OrdinalIgnoreCase)
+                    || component.Equals("automation-data", StringComparison.OrdinalIgnoreCase)
+                    || component.Equals("sigcore-operator.conf", StringComparison.OrdinalIgnoreCase)
+                    || component.Equals("install-operator-interface.sh", StringComparison.OrdinalIgnoreCase)
+                    || component.Equals("testcentrix-logo.png", StringComparison.OrdinalIgnoreCase)) {
+                    throw new InvalidDataException($"Legacy Automation payload is not permitted in SigCore: {Path.GetRelativePath(root, entry)}");
+                }
+            }
+        }
+
         private void RequireFile(string path, string description) {
             if (!File.Exists(path)) {
                 throw new FileNotFoundException(

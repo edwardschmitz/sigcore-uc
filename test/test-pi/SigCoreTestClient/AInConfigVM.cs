@@ -3,7 +3,8 @@ using System.ComponentModel;
 using System.Linq;
 using System.Windows;
 using static SigCoreCommon.A_IN;
-using Range = SigCoreCommon.A_IN.Range;
+using CalType = SigCoreCommon.AnalogInputCalibrationType;
+using Range = SigCoreCommon.AnalogInputRange;
 
 namespace SigCoreTestClient {
     public class AInConfigVM : INotifyPropertyChanged {
@@ -46,8 +47,8 @@ namespace SigCoreTestClient {
         private double _b;
         public double B { get => _b; set { _b = value; OnPropertyChanged(nameof(B)); } }
 
-        private SigCoreCommon.A_IN.Range _range;
-        public SigCoreCommon.A_IN.Range InputRange { get => _range; set { _range = value; OnPropertyChanged(nameof(InputRange)); } }
+        private SigCoreCommon.AnalogInputRange _range;
+        public SigCoreCommon.AnalogInputRange InputRange { get => _range; set { _range = value; OnPropertyChanged(nameof(InputRange)); } }
 
         private string _inputPoints;
         public string InputPoints { get => _inputPoints; set { _inputPoints = value; OnPropertyChanged(nameof(InputPoints)); } }

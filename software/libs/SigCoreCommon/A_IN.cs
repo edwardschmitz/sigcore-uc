@@ -1,3 +1,6 @@
+using CalType = SigCoreCommon.AnalogInputCalibrationType;
+using Range = SigCoreCommon.AnalogInputRange;
+using DisplayFormat = SigCoreCommon.AnalogDisplayFormat;
 using Newtonsoft.Json.Linq;
 using SigCoreCommon.Payloads;
 using System;
@@ -16,28 +19,8 @@ namespace SigCoreCommon {
                     $"Analog input averaging must be between {MinAveragingSamples} and {MaxAveragingSamples} samples.");
         }
 
-        public enum CalType {
-            None = 0,
-            mXplusB,
-            MultiPoint,
-            Polynomial,
-            Log10,
-        }
 
-        public enum Range {
-            Voltage256mV,
-            Voltage1024mV,
-            Voltage2048mV,
-            Voltage5V,
-            Voltage10V,
-            Current,
-            GNDSense,
-        }
 
-        public enum DisplayFormat {
-            FixedPoint,
-            Scientific
-        }
 
         public class AInConfig {
             public string Name { get; set; } = string.Empty;

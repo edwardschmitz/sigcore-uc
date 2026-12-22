@@ -9,6 +9,7 @@
 **/publish/
 /build/*
 !/build/*.bat
+!/build/zip-sigcore-source.ps1
 
 # Build outputs
 *.exe

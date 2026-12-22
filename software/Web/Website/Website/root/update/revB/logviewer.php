@@ -7,14 +7,8 @@ declare(strict_types=1);
  */
 
 $propertiesFile = '/opt/sigcore/properties.json';
-// WebBridge exposes the RAM-disk text log on its loopback-only HTTP listener.
-$textLogUrl = 'http://127.0.0.1:8080/api/logs';
-$allowedSources = ['auto', 'mysql', 'text'];
-$requestedSource = strtolower(trim((string)($_GET['logsource'] ?? 'auto')));
-if (!in_array($requestedSource, $allowedSources, true)) $requestedSource = 'auto';
-$activeSource = 'none';
+$activeSource = 'mysql';
 $sourceNotice = '';
-
 
 $allowedLevels = ['INFO', 'WARN', 'ERROR', 'LOGGER-DEBUG'];
 $allowedOrders = ['asc', 'desc'];
@@ -174,93 +168,14 @@ function loadMysqlLogs(string $propertiesFile, string $sessionId, string $serial
     return [$rows, $apps, $serials, $sessions];
 }
 
-function parseTextLogLine(string $line): ?array {
-    // The logger writes ISO-style local timestamps, offsets, and a bracketed level.
-    // A UTF-8 BOM may be present at the beginning of the file.
-    $line = preg_replace('/^\xEF\xBB\xBF/', '', rtrim($line, "\r\n"));
-    if (!preg_match('/^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+ [+-]\d{2}:\d{2}) \[([^\]]+)\] (.*)$/', $line, $m)) {
-        return null;
-    }
-
-    $rest = $m[3];
-    $fields = ['App' => '', 'Source' => '', 'Category' => '', 'Event' => ''];
-    // Parse fixed-format fields in order. The message is free text and may
-    // contain spaces, equals signs, and additional 'source=' or 'app=' text.
-    if (preg_match('/^app=(\S+)(?: source=(\S+) category=(\S+) event=(\S+))? message=(.*)$/s', $rest, $parts)) {
-        $fields['App'] = $parts[1];
-        $fields['Source'] = $parts[2] ?? '';
-        $fields['Category'] = $parts[3] ?? '';
-        $fields['Event'] = $parts[4] ?? '';
-        $rest = $parts[5];
-    }
-
-    return [
-        'Id' => '', 'SessionId' => '', 'SerialNumber' => '', 'HostName' => '',
-        'Timestamp' => $m[1], 'Level' => strtoupper($m[2]),
-        'App' => $fields['App'], 'Source' => $fields['Source'],
-        'Category' => $fields['Category'], 'Event' => $fields['Event'],
-        'Message' => $rest,
-    ];
-}
-
-function loadTextLogs(string $url, string $level, string $app, string $source,
-    string $category, string $event, string $message, string $order, int $limit): array {
-    $context = stream_context_create(['http' => [
-        'method' => 'GET', 'timeout' => 5, 'ignore_errors' => true,
-    ]]);
-    $content = @file_get_contents($url, false, $context);
-    if ($content === false) {
-        throw new RuntimeException('Cannot reach the WebBridge text log endpoint.');
-    }
-    $status = $http_response_header[0] ?? '';
-    if (!preg_match('~^HTTP/\S+ 200(?:\s|$)~', $status)) {
-        throw new RuntimeException('WebBridge text log endpoint returned: ' . $status);
-    }
-
-    $records = [];
-    $availableApps = [];
-    foreach (preg_split('/\r?\n/', $content) as $line) {
-        $row = parseTextLogLine($line);
-        if ($row === null) continue;
-        if ($row['App'] !== '') $availableApps[$row['App']] = true;
-        if ($level !== '' && $row['Level'] !== $level) continue;
-        if ($app !== '' && $row['App'] !== $app) continue;
-        if ($source !== '' && stripos($row['Source'], $source) === false) continue;
-        if ($category !== '' && stripos($row['Category'], $category) === false) continue;
-        if ($event !== '' && stripos($row['Event'], $event) === false) continue;
-        if ($message !== '' && stripos($row['Message'], $message) === false) continue;
-        $records[] = $row;
-    }
-
-    usort($records, static function (array $a, array $b) use ($order): int {
-        $cmp = strcmp($a['Timestamp'], $b['Timestamp']);
-        return $order === 'desc' ? -$cmp : $cmp;
-    });
-    $apps = array_keys($availableApps);
-    sort($apps, SORT_NATURAL | SORT_FLAG_CASE);
-    return [array_slice($records, 0, $limit), $apps, [], []];
-}
-
 $rows = $apps = $serials = $sessions = [];
 $error = null;
-if ($requestedSource !== 'text') {
-    try {
-        [$rows, $apps, $serials, $sessions] = loadMysqlLogs($propertiesFile, $sessionId, $serial,
-            $level, $app, $source, $category, $event, $message, $order, $limit);
-        $activeSource = 'mysql';
-    } catch (Throwable $ex) {
-        if ($requestedSource === 'mysql') $error = $ex->getMessage();
-        else $sourceNotice = 'MySQL unavailable; showing local text logs.';
-    }
-}
-if ($activeSource !== 'mysql' && $requestedSource !== 'mysql') {
-    try {
-        [$rows, $apps, $serials, $sessions] = loadTextLogs($textLogUrl, $level, $app,
-            $source, $category, $event, $message, $order, $limit);
-        $activeSource = 'text';
-    } catch (Throwable $ex) {
-        $error = $ex->getMessage();
-    }
+try {
+    [$rows, $apps, $serials, $sessions] = loadMysqlLogs($propertiesFile, $sessionId, $serial,
+        $level, $app, $source, $category, $event, $message, $order, $limit);
+} catch (Throwable $ex) {
+    $activeSource = 'none';
+    $error = 'MySQL event logs unavailable: ' . $ex->getMessage();
 }
 
 function h(?string $value): string {
@@ -273,9 +188,9 @@ function h(?string $value): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SigCore Log Viewer</title>
-<link rel="stylesheet" href="/css/site.css?v=6">
-<link rel="stylesheet" href="/css/logs.css">
-<script src="/js/site-nav.js?v=shell2" defer></script>
+<link rel="stylesheet" href="/configuration/css/site.css?v=6">
+<link rel="stylesheet" href="/configuration/css/logs.css">
+<script src="/configuration/js/site-nav.js?v=menu-20261209" defer></script>
 </head>
 <body>
 <header class="site-header" data-site-header></header>
@@ -289,14 +204,6 @@ function h(?string $value): string {
 <?php endif; ?>
 
 <form method="get" id="filterForm" class="log-filters panel">
-    <div class="field">
-        <label>Log source</label>
-        <select name="logsource">
-            <?php foreach (['auto' => 'Auto (MySQL / Text)', 'mysql' => 'MySQL', 'text' => 'Text'] as $v => $label): ?>
-                <option value="<?= h($v) ?>" <?= $requestedSource === $v ? 'selected' : '' ?>><?= h($label) ?></option>
-            <?php endforeach; ?>
-        </select>
-    </div>
     <div class="field">
         <label>Session</label>
         <select name="session">

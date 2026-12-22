@@ -38,6 +38,17 @@
           ]
         }
       ]
+    },
+    {
+      "id": "install-sigcore-website-v1",
+      "commands": [
+        {
+          "command": "/bin/sh",
+          "arguments": [
+            "/opt/sigcore/current/install-sigcore-website.sh"
+          ]
+        }
+      ]
     }
   ]
 }

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Imported protocol sources retain existing nullability annotations.
+         Nullable flow analysis for legacy code is a separate cleanup task. -->
+    <Nullable>annotations</Nullable>
+    <AssemblyName>SigCoreSDK</AssemblyName>
+    <PackageId>SigCore.SDK</PackageId>
+    <Version>1.0.0-preview.1</Version>
+    <Authors>SigCore</Authors>
+    <Description>SigCore UC network client, discovery, protocol and payload contracts.</Description>
+    <IsPackable>true</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="Zeroconf" Version="3.7.16" />
+  </ItemGroup>
+</Project>

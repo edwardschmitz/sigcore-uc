@@ -1,15 +1,9 @@
-using Iot.Device.Display;
-using Microsoft.Extensions.Logging;
-using Newtonsoft.Json.Linq;
+﻿using Newtonsoft.Json.Linq;
 using SigCoreCommon.Payloads;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Ports;
-using System.Reactive.Joins;
-using System.Reflection.Metadata;
-using System.Runtime.Intrinsics.X86;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -84,9 +78,15 @@ namespace SigCoreCommon {
         public event Action<uint, double> PIDRampTimeChanged;
         public event Action<uint, double> PIDRampTargetChanged;
         public event Action<uint, bool> PIDRampChanged;
+        public event Action<uint, double> PIDPVMinChanged;
+        public event Action<uint, double> PIDPVMaxChanged;
+        public event Action<uint, double> PIDOutputMinChanged;
+        public event Action<uint, double> PIDOutputMaxChanged;
+
         public event Action<string, bool> LoggerStatusChanged;
 
         public event Action<string> ConnectionWarning;
+        public event Action ConnectionAttemptFailed;
         public event Action<SigCoreConnectionState> ConnectionStateChanged;
 
         /// <summary>
@@ -228,6 +228,7 @@ namespace SigCoreCommon {
                     if (token.IsCancellationRequested)
                         break;
 
+                    if (status != ConnectStatus.Connected) ConnectionAttemptFailed?.Invoke();
                     if (status == ConnectStatus.ProtocolRejected) {
                         SetConnectionState(SigCoreConnectionState.Faulted);
 
@@ -245,6 +246,7 @@ namespace SigCoreCommon {
                         continue;
                     }
 
+                    bool subscribed = false;
                     try {
                         SetConnectionState(SigCoreConnectionState.Subscribing);
                         await SubscribeAsync();
@@ -253,6 +255,7 @@ namespace SigCoreCommon {
                             throw new IOException(
                                 "SigCore connection was lost during subscription.");
 
+                        subscribed = true;
                         connectedBefore = true;
                         SetConnectionState(SigCoreConnectionState.Connected);
 
@@ -264,6 +267,7 @@ namespace SigCoreCommon {
                     } catch (OperationCanceledException) when (token.IsCancellationRequested) {
                         break;
                     } catch (Exception ex) {
+                        if (!subscribed) ConnectionAttemptFailed?.Invoke();
                         NotifyConnectionWarning(
                             "SigCore connection lost: " + ex.Message);
 
@@ -1260,17 +1264,29 @@ namespace SigCoreCommon {
         ///
         /// Commander privileges are not required to read current PID values.
         /// </remarks>
-        public Task<(double setPoint, double processVariable, double output, double tolerance, bool autoMode, double deviation)>
+        public async Task<(double setPoint, double processVariable, double output, double tolerance, bool autoMode, double deviation)>
             GetPIDCurValAsync(uint channel) {
-            SigCoreMessage msg = SigCoreMessage.CreateGetPIDCurVal(channel);
-            return RequestAsync(msg, payload => (
-                payload.Value<double>("setPoint"),
-                payload.Value<double>("processVariable"),
-                payload.Value<double>("output"),
-                payload.Value<double>("tolerance"),
-                payload.Value<bool>("autoMode"),
-                payload.Value<double>("deviation")
-            ));
+            var values = await GetPIDSnapshotAsync(channel);
+            return (values.Value<double>("sp"), values.Value<double>("pv"), values.Value<double>("out"),
+                values.Value<double>("tol"), values.Value<bool>("auto"), values.Value<double>("dev"));
+        }
+
+        /// <summary>Read the complete PID snapshot without clearing the Core's change notifications.
+        /// Older firmware which echoes the request instead of reporting values is rejected.</summary>
+        public Task<JObject> GetPIDSnapshotAsync(uint channel) {
+            return RequestAsync(SigCoreMessage.CreateGetPIDCurVal(channel), payload => {
+                if (payload["channel"]?.Value<uint>() != channel || payload["values"] is not JObject values)
+                    throw new InvalidDataException("Core did not return a PID current-value snapshot.");
+                foreach (string key in new[] { "sp", "pv", "out", "tol", "dev", "rampTime", "rampTarget", "pvMin", "pvMax", "outputMin", "outputMax" }) {
+                    JToken token = values[key];
+                    if (token == null || (token.Type != JTokenType.Integer && token.Type != JTokenType.Float) || !double.IsFinite(token.Value<double>()))
+                        throw new InvalidDataException("Missing or invalid PID field: " + key);
+                }
+                foreach (string key in new[] { "auto", "ramp" })
+                    if (values[key]?.Type != JTokenType.Boolean)
+                        throw new InvalidDataException("Missing or invalid PID field: " + key);
+                return (JObject)values.DeepClone();
+            });
         }
 
 
@@ -1651,6 +1667,23 @@ namespace SigCoreCommon {
                     case "ramp":
                         PIDRampChanged?.Invoke(channel, val.Value<bool>());
                         break;
+
+                    case "pvmin":
+                        PIDPVMinChanged?.Invoke(channel, val.Value<double>());
+                        break;
+
+                    case "pvmax":
+                        PIDPVMaxChanged?.Invoke(channel, val.Value<double>());
+                        break;
+
+                    case "outputmin":
+                        PIDOutputMinChanged?.Invoke(channel, val.Value<double>());
+                        break;
+
+                    case "outputmax":
+                        PIDOutputMaxChanged?.Invoke(channel, val.Value<double>());
+                        break;
+
                 }
             }
 

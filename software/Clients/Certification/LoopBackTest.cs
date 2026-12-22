@@ -119,8 +119,8 @@ namespace Certification {
                 A_OUT.AnalogOutChannelConfig aoutConfig =
                     await _system.GetAOutConfigAsync(chan);  
 
-                ainConfig.InputRange = SigCoreCommon.A_IN.Range.Voltage5V;
-                aoutConfig.Mode = A_OUT.OutputMode.Voltage;
+                ainConfig.InputRange = SigCoreCommon.AnalogInputRange.Voltage5V;
+                aoutConfig.Mode = AnalogOutputMode.Voltage;
                 aoutConfig.VoltageScaleM = 1.0;
                 aoutConfig.VoltageScaleB = 0.0;
 

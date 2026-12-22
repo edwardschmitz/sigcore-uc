@@ -89,7 +89,7 @@ namespace Certification {
         private async Task<bool> ConfigurePWMChannel(uint chan, CancellationToken token) {
             try {
                 A_OUT.AnalogOutChannelConfig config = await _system.GetAOutConfigAsync(chan);
-                config.Mode = A_OUT.OutputMode.Voltage;
+                config.Mode = AnalogOutputMode.Voltage;
                 config.VoltageScaleM = 1.0;
                 config.VoltageScaleB = 0.0;
 

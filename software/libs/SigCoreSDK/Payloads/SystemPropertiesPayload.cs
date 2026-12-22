@@ -1,5 +1,4 @@
 ﻿using Newtonsoft.Json.Linq;
-using SigCoreCommon;
 
 public sealed class SystemPropertiesPayload {
     private readonly JObject _root;
@@ -8,13 +7,13 @@ public sealed class SystemPropertiesPayload {
         _root = root ?? new JObject();
     }
 
-    public SystemPropertiesPayload(HardwareManager.Config cfg) {
+    public SystemPropertiesPayload(string systemName, bool useLastKnownValues, string analogSamplingRate, int pwmFrequency, bool isPIDOpen) {
         _root = new JObject {
-            ["systemName"] = cfg.SystemName,
-            ["useLastKnownValues"] = cfg.UseLastKnownValuesAtStartup,
-            ["analogSamplingRate"] = cfg.AnalogSamplingRate.ToString(),
-            ["pwmFrequency"] = cfg.PWMFrequency,
-            ["isPIDOpen"] = cfg.IsPIDOpen
+            ["systemName"] = systemName,
+            ["useLastKnownValues"] = useLastKnownValues,
+            ["analogSamplingRate"] = analogSamplingRate,
+            ["pwmFrequency"] = pwmFrequency,
+            ["isPIDOpen"] = isPIDOpen
         };
     }
 

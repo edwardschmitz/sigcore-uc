@@ -23,23 +23,23 @@ public class AnalogOutputStressTest {
             stat = string.Empty;
 
             // Step 1: PWM 100%
-            stat += await DoStepAsync(A_OUT.OutputMode.PWM, 100.0, 5.0);
+            stat += await DoStepAsync(AnalogOutputMode.PWM, 100.0, 5.0);
 
             // Step 2: Voltage 2V
-            stat += await DoStepAsync(A_OUT.OutputMode.Voltage, 2.0, 2.0);
+            stat += await DoStepAsync(AnalogOutputMode.Voltage, 2.0, 2.0);
 
             // Step 3: PWM 0%
-            stat += await DoStepAsync(A_OUT.OutputMode.PWM, 0.0, 0.0);
+            stat += await DoStepAsync(AnalogOutputMode.PWM, 0.0, 0.0);
 
             // Step 4: Voltage 4V
-            stat += await DoStepAsync(A_OUT.OutputMode.Voltage, 4.0, 4.0);
+            stat += await DoStepAsync(AnalogOutputMode.Voltage, 4.0, 4.0);
 
             Console.WriteLine($"{stat} >>> Step: {step} >>> Failures: {failureCount}");
             step++;
         }
     }
 
-    private async Task<string> DoStepAsync(A_OUT.OutputMode mode, double setValue, double expected) {
+    private async Task<string> DoStepAsync(AnalogOutputMode mode, double setValue, double expected) {
         A_OUT.AnalogOutChannelConfig config = await _client.GetAOutConfigAsync(_outputCh);
         config.Mode = mode;
 

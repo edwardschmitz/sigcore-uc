@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SigCore UC | Live Values</title><link rel="stylesheet" href="/css/site.css?v=6"><script src="/js/site-nav.js?v=shell2" defer></script>
+<title>SigCore UC | Live Values</title><link rel="stylesheet" href="/configuration/css/site.css?v=6"><script src="/configuration/js/site-nav.js?v=menu-20261209" defer></script>
 </head><body>
 <header class="site-header" data-site-header></header>
 <main class="site-main"><div class="page-heading"><h1>Live Values</h1><p>Real-time device I/O</p></div>
@@ -110,7 +110,7 @@
             const error = document.getElementById('error');
 
             try {
-                const response = await fetch('/api/state.php', {
+                const response = await fetch('/configuration/api/state.php', {
                     cache: 'no-store'
                 });
 
@@ -122,7 +122,7 @@
                     data = JSON.parse(text);
                 } catch {
                     throw new Error(
-                        'Invalid response from /api/state.php:\n' + text
+                        'Invalid response from /configuration/api/state.php:\n' + text
                     );
                 }
 

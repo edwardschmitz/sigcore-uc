@@ -23,7 +23,7 @@ namespace ControlPanel.Dialogs {
         }
 
         // Expose the OutputMode enum for XAML binding
-        public static Array Modes { get; } = Enum.GetValues(typeof(A_OUT.OutputMode));
-        public static Array DisplayFormats { get; } = Enum.GetValues(typeof(SigCoreCommon.A_OUT.DisplayFormat));
+        public static Array Modes { get; } = Enum.GetValues(typeof(AnalogOutputMode));
+        public static Array DisplayFormats { get; } = Enum.GetValues(typeof(SigCoreCommon.AnalogDisplayFormat));
     }
 }

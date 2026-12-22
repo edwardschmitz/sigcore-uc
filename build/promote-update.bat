@@ -1,7 +1,12 @@
 @echo off
+rem Migration safeguard: do not publish the excised distribution before cutover qualification.
+if /I not "%SIGCORE_MIGRATION_RELEASE_APPROVED%"=="YES" (
+    echo ERROR: TestCentrix cutover not qualified for publication. Use build-package-local for local verification.
+    exit /b 1
+)
 setlocal EnableExtensions DisableDelayedExpansion
 rem Promote four staged Rev B files to production, using one batch file.
-rem Usage: promote-update 2.0.26
+rem Usage: promote-update 3.0.1
 
 set "VER=%~1"
 if "%VER%"=="" goto :usage
@@ -9,7 +14,14 @@ if not "%~2"=="" goto :usage
 echo(%VER%| findstr /r /x "[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*" >nul
 if errorlevel 1 goto :usage
 
-set "DEPLOY_KEY=C:\Users\eddie\OneDrive\Documents\GitHub\sigcore-uc\keys\sigcore_deploy"
+rem Major releases are installable upgrades, never distributed updates.
+echo(%VER%| findstr /r /x "[0-9][0-9]*\.0[0]*\.0[0]*" >nul
+if not errorlevel 1 (
+    echo ERROR: %VER% requires a coordinated installable upgrade. No distributed update was published.
+    exit /b 1
+)
+
+set "DEPLOY_KEY=%~dp0..\keys\sigcore_deploy"
 set "HOST=u637891956@191.96.56.11"
 set "PORT=65002"
 set "ROOT=/home/u637891956/domains/sigcoreuc.com/public_html"
@@ -36,5 +48,5 @@ echo SUCCESS: Rev B %VER% promoted.
 exit /b 0
 
 :usage
-echo Usage: promote-update 2.0.26
+echo Usage: promote-update 3.0.1
 exit /b 1

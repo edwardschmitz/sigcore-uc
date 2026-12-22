@@ -1,4 +1,4 @@
-using Newtonsoft.Json.Linq;
+﻿using Newtonsoft.Json.Linq;
 using SigCoreCommon.Payloads;
 using SigCoreCommon.Update;
 using System;
@@ -27,7 +27,18 @@ namespace SigCoreCommon {
         private CancellationTokenSource _cts;
         private CancellationTokenSource _ctsDIn;
         private CancellationTokenSource _ctsPID;
-        private CancellationTokenSource _ctsLogger;
+        private CancellationTokenSource _ctsAOut;
+        private Task _aOutTask;
+
+        // Last-writer-wins AOUT targets. Command handlers never perform an I2C/PWM write.
+        // This lock also serializes config/reset and readback with the hardware worker.
+        private readonly object _aOutLock = new object();
+        private readonly object _aOutLoopLock = new object();
+        private readonly double[] _aOutTargets = new double[4];
+        private readonly long[] _aOutRequestedVersions = new long[4];
+        private readonly long[] _aOutAppliedVersions = new long[4];
+        private const int AnalogOutputPeriodMs = 20; // 50 Hz maximum per channel
+
 
         private Task _analogTask;
         private Task _dInTask;
@@ -232,79 +243,99 @@ namespace SigCoreCommon {
 
             // Start background sampling
             StartAnalogLoop();
+            StartAOutLoop();
             StartDInLoop();
             StartPIDLoop();
-            StartLoggerLoop();
+            // Process data logging is owned exclusively by AutomationService.
         }
 
-        public void StartLoggerLoop() {
-            if (!Logger.Config.Enabled) {
-                Logger.Config.Status = "Logger disabled by config";
-                return;
+        private void StartAOutLoop() {
+            lock (_aOutLoopLock) {
+                if (_aOutTask != null && !_aOutTask.IsCompleted)
+                    return;
+                _ctsAOut?.Dispose();
+                _ctsAOut = new CancellationTokenSource();
+                CancellationToken token = _ctsAOut.Token;
+                _aOutTask = Task.Run(() => RunAOutLoop(token));
             }
+        }
 
-            _ctsLogger = new CancellationTokenSource();
-            Task.Run(async () => {
-                try {
-                    // --- Write header once at start ---
-                    int configId = await Logger.WriteConfigHeaderAsync();
-                    if (configId > 0)
-                        Logger.Config.Status = $"Logger started (config_id={configId})";
-                    else
-                        Logger.Config.Status = "Logger started (header skipped)";
-                } catch (Exception ex) {
-                    Logger.Config.Status = "Logger header error: " + ex.Message;
+        private void StopAOutLoop() {
+            Task task;
+            CancellationTokenSource cts;
+            lock (_aOutLoopLock) {
+                task = _aOutTask;
+                cts = _ctsAOut;
+                cts?.Cancel();
+            }
+            WaitForLoopToStop(task, "analog output");
+            lock (_aOutLoopLock) {
+                if (ReferenceEquals(task, _aOutTask)) {
+                    _aOutTask = null;
+                    _ctsAOut = null;
+                    cts?.Dispose();
                 }
-
-                await LoggerLoop(_ctsLogger.Token);
-            });
-        }
-
-        private async Task RestartLoggerAfterConfigChangeAsync() {
-            bool wasRunning = _ctsLogger != null && !_ctsLogger.IsCancellationRequested && Logger.Config.Enabled;
-
-            if (wasRunning) {
-                StopLoggerLoop();
-                Logger.Config.Status = "Logger paused for config update...";
-                await Task.Delay(100); // short grace period
-            }
-
-            // Re-write config to database
-            int configId = await Logger.WriteConfigHeaderAsync();
-
-            if (wasRunning && configId > 0) {
-                StartLoggerLoop();
-                Logger.Config.Status = $"Logger resumed (new config_id={configId})";
             }
         }
 
-        private async Task LoggerLoop(CancellationToken token) {
-            TimeSpan interval = TimeSpan.FromSeconds(Logger.Config.IntervalSec);
-
+        private async Task RunAOutLoop(CancellationToken token) {
             while (!token.IsCancellationRequested) {
                 try {
-                    Dictionary<string, double> snapshot = GetSnapshot();
-                    await Logger.LogSnapshotAsync(snapshot);
-                } catch (Exception ex) {
-                    Logger.Config.Status = "Logger error: " + ex.Message;
-                }
-
-
-                try {
-                    Dispatcher.NotifyLoggerChanged(Logger.Config.Status, true);
-                    await Task.Delay(interval, token);
-                } catch (TaskCanceledException) {
-                    Dispatcher.NotifyLoggerChanged(Logger.Config.Status, false);
+                    await Task.Delay(AnalogOutputPeriodMs, token);
+                    for (uint ch = 0; ch < 4 && !token.IsCancellationRequested; ch++) {
+                        bool changed;
+                        bool isAuto;
+                        double applied;
+                        lock (_aOutLock) {
+                            int i = (int)ch;
+                            if (_aOutAppliedVersions[i] == _aOutRequestedVersions[i])
+                                continue;
+                            // The newest request replaces all previous requests for this channel.
+                            // On hardware failure the version remains unapplied and is retried.
+                            changed = AnalogOut.SetAnalogValue(ch, _aOutTargets[i]);
+                            _aOutAppliedVersions[i] = _aOutRequestedVersions[i];
+                            (applied, isAuto) = AnalogOut.GetAnalogValue(ch);
+                        }
+                        // Report the value actually applied, not the latest *requested* value.
+                        // Identical/clamped requests do not create a notification flood.
+                        if (changed) {
+                            _ = Dispatcher.NotifyAOutChanged(ch, applied, isAuto);
+                        }
+                    }
+                } catch (OperationCanceledException) when (token.IsCancellationRequested) {
                     break;
+                } catch (Exception ex) {
+                    EventLog.Error("AnalogOutput", "ApplyFailed", "Analog output apply failed; pending value will be retried.", ex);
+                    if (!await DelayAfterLoopError(token))
+                        break;
                 }
             }
-
-            Logger.Config.Status = "Logger stopped";
         }
 
-        public void StopLoggerLoop() {
-            _ctsLogger?.Cancel();
+        private void QueueAOutValue(uint channel, double val) {
+            if (channel > 3)
+                throw new ArgumentOutOfRangeException(nameof(channel));
+            if (double.IsNaN(val) || double.IsInfinity(val))
+                throw new ArgumentOutOfRangeException(nameof(val), "Analog output value must be finite.");
+            lock (_aOutLock) {
+                int i = (int)channel;
+                _aOutTargets[i] = val;
+                _aOutRequestedVersions[i]++;
+            }
         }
+
+        private void ClearPendingAOutValues() {
+            lock (_aOutLock) {
+                for (int i = 0; i < 4; i++) {
+                    _aOutTargets[i] = 0.0;
+                    _aOutAppliedVersions[i] = _aOutRequestedVersions[i];
+                }
+            }
+        }
+
+        // Kept for compatibility with existing Core clients. Never starts data logging.
+        public void StartLoggerLoop() { Logger.Config.Enabled = false; Logger.Config.Status = "Data logging moved to Automation Settings"; }
+        public void StopLoggerLoop() { Logger.Config.Enabled = false; }
         private void StartPIDLoop() {
             lock (_pidLoopLock) {
                 if (_pidTask != null && !_pidTask.IsCompleted)
@@ -357,11 +388,11 @@ namespace SigCoreCommon {
 
                     PIDs.ComputeAll();
                     for (uint chan = 0; chan < 4; chan++) {
-                        if (PIDs.IsEnabled(chan)) {
-                            JObject payload = PIDs.PackCurVal(chan);
-                            if (payload != null)
-                                _ = Dispatcher.NotifyPIDChanged(chan, payload);
-                        }
+                        // Configuration and readback remain observable even when a loop is disabled.
+                        // ComputeAll alone decides which loops execute. One owner publishes PID deltas.
+                        JObject payload = PIDs.PackCurVal(chan);
+                        if (payload != null)
+                            _ = Dispatcher.NotifyPIDChanged(chan, payload);
                     }
                 } catch (OperationCanceledException) when (token.IsCancellationRequested) {
                     break;
@@ -568,51 +599,58 @@ namespace SigCoreCommon {
         public (double, bool) GetAOutValue(uint channel) {
             if (channel > 3)
                 throw new ArgumentOutOfRangeException(nameof(channel));
-            return AnalogOut.GetAnalogValue(channel);
+            lock (_aOutLock)
+                return AnalogOut.GetAnalogValue(channel);
         }
         public void SetAOutFromPID(uint channel, double val) {
             if (channel > 3)
                 throw new ArgumentOutOfRangeException(nameof(channel));
-            AnalogOut.SetFromPID(channel, val);
+            // Preserve the existing rule: PID writes only drive an output in Auto.
+            lock (_aOutLock) {
+                if (AnalogOut.GetIsAuto(channel)) {
+                    if (double.IsNaN(val) || double.IsInfinity(val))
+                        throw new ArgumentOutOfRangeException(nameof(val));
+                    _aOutTargets[channel] = val;
+                    _aOutRequestedVersions[channel]++;
+                }
+            }
         }
         public void SetAOutValue(uint channel, double val) {
-            if (channel > 3)
-                throw new ArgumentOutOfRangeException(nameof(channel));
-
-            bool isAuto = AnalogOut.GetIsAuto(channel);
-            AnalogOut.SetAnalogValue(channel, val);
-            Dispatcher.NotifyAOutChanged(channel, val, isAuto);
-
-            uint pidCh = PIDs.IsOutputUsed(channel);
-            if (pidCh != 4) {
-                JObject payload = PIDs.PackCurVal(channel);
-                _ = Dispatcher.NotifyPIDChanged(channel, payload);
-            }
+            // A command updates only the target. The 50 Hz worker owns DAC/PWM writes.
+            QueueAOutValue(channel, val);
         }
         public void SetAOutAuto(uint channel, bool val) {
             if (channel > 3)
                 throw new ArgumentOutOfRangeException(nameof(channel));
-
-            AnalogOut.SetIsAuto(channel, val);
-
-            (double val, bool auto) v = GetAOutValue(channel);
-            if (Dispatcher != null) {
-                Dispatcher.NotifyAOutChanged(channel, v.val, v.auto);
+            double applied;
+            lock (_aOutLock) {
+                AnalogOut.SetIsAuto(channel, val);
+                (applied, _) = AnalogOut.GetAnalogValue(channel);
             }
+            _ = Dispatcher.NotifyAOutChanged(channel, applied, val);
         }
         public bool GetAOutAuto(uint channel) {
             if (channel > 3)
                 throw new ArgumentOutOfRangeException(nameof(channel));
-            bool result = AnalogOut.GetIsAuto(channel);
-            return result;
+            lock (_aOutLock)
+                return AnalogOut.GetIsAuto(channel);
         }
         public AOutConfigPayload GetAOutConfig(uint channel) {
-            if (channel > 3)
-                throw new ArgumentOutOfRangeException(nameof(channel));
-            return AnalogOut.GetConfig(channel);
+            lock (_aOutLock)
+                return AnalogOut.GetConfig(channel);
         }
         public void SetAOutConfig(AOutConfigPayload payload) {
-            AnalogOut.SetConfig(payload);
+            if (payload == null)
+                throw new ArgumentNullException(nameof(payload));
+            if (payload.Channel > 3)
+                throw new ArgumentOutOfRangeException(nameof(payload.Channel));
+            lock (_aOutLock) {
+                AnalogOut.SetConfig(payload);
+                // The driver's SetMode resets the physical output to zero.
+                // Do not later replay a command intended for the old configuration.
+                _aOutTargets[payload.Channel] = 0.0;
+                _aOutAppliedVersions[payload.Channel] = _aOutRequestedVersions[payload.Channel];
+            }
             SaveConfig();
         }
 
@@ -707,19 +745,22 @@ namespace SigCoreCommon {
 
         public JObject GetPIDCurVal(uint channel, bool all = false) {
             if (all) {
-                // Force full transmission for THIS SPECIFIC CHANNEL
+                // A read is a full snapshot, not a change notification. Do not
+                // consume the incremental notification state.
                 PID_LOOP.Config cfg = PIDs.Configs[channel];
-
-                JObject obj = new JObject {
-                    ["sp"] = cfg.SP,
-                    ["pv"] = cfg.PV,
-                    ["out"] = cfg.Output,
-                    ["auto"] = cfg.Auto,
-                    ["dev"] = cfg.Dev,
-                    ["tol"] = cfg.Tol
-                };
-
-                return obj;
+                lock (cfg.Lock) {
+                    return new JObject {
+                        ["channel"] = channel,
+                        ["values"] = new JObject {
+                            ["sp"] = cfg.SP, ["pv"] = cfg.PV, ["out"] = cfg.Output,
+                            ["auto"] = cfg.Auto, ["dev"] = cfg.Dev, ["tol"] = cfg.Tol,
+                            ["rampTime"] = cfg.RampTimeSec, ["rampTarget"] = cfg.RampTarget,
+                            ["ramp"] = cfg.Ramp,
+                            ["pvMin"] = cfg.PVMin, ["pvMax"] = cfg.PVMax,
+                            ["outputMin"] = cfg.OutputMin, ["outputMax"] = cfg.OutputMax
+                        }
+                    };
+                }
             }
 
             // Normal behavior: only changed fields
@@ -743,20 +784,8 @@ namespace SigCoreCommon {
             // Update the current configuration
             Logger.SetConfig(payload);
 
-            bool shouldRun = Logger.Config.Enabled;
-            bool isRunning = _ctsLogger != null && !_ctsLogger.IsCancellationRequested;
-
-            // Start or stop logging based on the config change
-            if (shouldRun && !isRunning) {
-                Logger.Config.Status = "Starting logger...";
-                StartLoggerLoop();
-            } else if (!shouldRun && isRunning) {
-                Logger.Config.Status = "Stopping logger...";
-                StopLoggerLoop();
-            } else {
-                // No change to running state, but still update status
-                Logger.Config.Status = shouldRun ? "Logger running" : "Logger disabled";
-            }
+            Logger.Config.Enabled = false;
+            Logger.Config.Status = "Data logging moved to Automation Settings";
             SaveConfig();
         }
 
@@ -867,9 +896,11 @@ namespace SigCoreCommon {
             StopAnalogLoop();
             StopDInLoop();
             StopPIDLoop();
+            StopAOutLoop();
             try {
                 FactoryResetAIn();
                 FactoryResetAOut();
+                ClearPendingAOutValues();
                 FactoryResetDIn();
                 FactoryResetRelays();
                 FactoryResetPIDs();
@@ -880,6 +911,7 @@ namespace SigCoreCommon {
                 StartAnalogLoop();
                 StartDInLoop();
                 StartPIDLoop();
+                StartAOutLoop();
             }
         }
 
@@ -894,11 +926,11 @@ namespace SigCoreCommon {
                     Name = $"",
                     Units = "V",
                     AveragingSamples = 1,
-                    CalibrationType = A_IN.CalType.None,
+                    CalibrationType = AnalogInputCalibrationType.None,
                     M = 1.0,
                     B = 0.0,
-                    InputRange = A_IN.Range.Voltage5V,
-                    Display = A_IN.DisplayFormat.FixedPoint,
+                    InputRange = AnalogInputRange.Voltage5V,
+                    Display = AnalogDisplayFormat.FixedPoint,
                     Precision = 3
                 };
 
@@ -920,10 +952,10 @@ namespace SigCoreCommon {
                     Units = "V",
                     VoltageScaleM = 1.0,
                     VoltageScaleB = 0.0,
-                    Mode = A_OUT.OutputMode.Voltage,
+                    Mode = AnalogOutputMode.Voltage,
                     IsAuto = false,
                     Precision = 3,
-                    Display = A_OUT.DisplayFormat.FixedPoint
+                    Display = AnalogDisplayFormat.FixedPoint
                 };
 
                 // Reset hardware to 0V / 0% and explicitly force manual mode.
@@ -1081,8 +1113,8 @@ namespace SigCoreCommon {
                 Require(ai.Units == "V", $"AI{ch + 1} units were not reset.");
                 Require(ai.AveragingSamples == 1, $"AI{ch + 1} averaging was not reset.");
                 Require(ai.Precision == 3, $"AI{ch + 1} precision was not reset.");
-                Require(ai.CalibrationType == (int)A_IN.CalType.None, $"AI{ch + 1} calibration was not reset.");
-                Require(ai.InputRange == (int)A_IN.Range.Voltage5V, $"AI{ch + 1} range was not reset.");
+                Require(ai.CalibrationType == (int)AnalogInputCalibrationType.None, $"AI{ch + 1} calibration was not reset.");
+                Require(ai.InputRange == (int)AnalogInputRange.Voltage5V, $"AI{ch + 1} range was not reset.");
                 Require(Math.Abs(ai.M - 1.0) < 0.0000001, $"AI{ch + 1} M was not reset.");
                 Require(Math.Abs(ai.B) < 0.0000001, $"AI{ch + 1} B was not reset.");
 
@@ -1146,11 +1178,6 @@ namespace SigCoreCommon {
         }
 
 
-        public enum SamplesPerSecond {
-            Low,
-            Medium,
-            High
-        }
 
 
         public class Config {

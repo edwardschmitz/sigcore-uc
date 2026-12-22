@@ -1,4 +1,4 @@
-using Newtonsoft.Json.Linq;
+﻿using Newtonsoft.Json.Linq;
 using SigCoreCommon;
 using SigCoreCommon.Payloads;
 using System;
@@ -189,8 +189,8 @@ namespace SigCoreServer {
 
         public SigCoreMessage HandleGetPIDCurVal(JObject payload, ulong msgId, ISession session) {
             uint channel = payload.Value<uint>("channel");
-            JObject curValPayload = hardwareManager.GetPIDCurVal(channel);
-            return SigCoreMessage.CreatePIDCurVal(msgId, channel, payload);
+            JObject curValPayload = hardwareManager.GetPIDCurVal(channel, true);
+            return SigCoreMessage.CreatePIDCurVal(msgId, channel, curValPayload);
         }
 
         public SigCoreMessage HandleSetPIDCurVal(JObject payload, ulong msgId, ISession session) {

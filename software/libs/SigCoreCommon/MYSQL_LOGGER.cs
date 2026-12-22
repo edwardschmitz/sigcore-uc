@@ -1,152 +1,26 @@
-using MySqlConnector;
 using Newtonsoft.Json.Linq;
 using SigCoreCommon.Payloads;
 using System;
-using System.Collections.Generic;
-using System.Threading.Tasks;
 
 namespace SigCoreCommon {
     public class MYSQL_LOGGER {
-        private static readonly Log EventLog = new Log();
-        private readonly HardwareManager owner;
         public DataLoggerConfig Config { get; }
 
         public MYSQL_LOGGER(HardwareManager owner) {
-            this.owner = owner;
+            _ = owner;
             this.Config = new DataLoggerConfig();
-            this.Config.Status = "Initialized (not connected)";
+            this.Config.Status = "Data logging moved to Automation Settings";
         }
 
-        // =====================================================
-        // Write complete system configuration to the database
-        // =====================================================
-        public async Task<int> WriteConfigHeaderAsync() {
-            if (!Config.Enabled) {
-                return -1;
-            }
-
-            JObject configJson = new JObject {
-                ["global"] = owner.GetGlobalConfig().ToJson(),
-                ["relays"] = owner.RelayOut.GenerateAllPayload(),
-                ["analogInputs"] = owner.AnalogIn.GenerateAllPayload(),
-                ["analogOutputs"] = owner.AnalogOut.GenerateAllPayload(),
-                ["digitalInputs"] = owner.DigitalIn.GenerateAllPayload(),
-                ["pids"] = owner.PIDs.GenerateAllPayload()
-            };
-
-            int configId = await SaveConfigToDatabaseAsync(configJson);
-            return configId;
-        }
-
-        // =====================================================
-        // Save Config JSON to config_current table
-        // =====================================================
-        public async Task<int> SaveConfigToDatabaseAsync(JObject config) {
-            string connStr = "Server=192.168.0.125;Port=3306;Database=sigcore_data_logger;User=edward;Password=eddedd;";
-            int newConfigId = -1;
-
-            using (MySqlConnection conn = new MySqlConnection(connStr)) {
-                await conn.OpenAsync();
-
-                string sql =
-                    "INSERT INTO config_current (config_json, last_updated, schema_version) " +
-                    "VALUES (@json, NOW(6), '1.0')";
-                using (MySqlCommand cmd = new MySqlCommand(sql, conn)) {
-                    cmd.Parameters.AddWithValue("@ts", DateTime.UtcNow);
-                    cmd.Parameters.AddWithValue("@json", config.ToString(Newtonsoft.Json.Formatting.None));
-                    await cmd.ExecuteNonQueryAsync();
-                }
-
-                using (MySqlCommand idCmd = new MySqlCommand("SELECT LAST_INSERT_ID();", conn)) {
-                    object idResult = await idCmd.ExecuteScalarAsync();
-                    if (idResult != null)
-                        newConfigId = Convert.ToInt32(idResult);
-                }
-            }
-
-            return newConfigId;
-        }
-
-        // =====================================================
-        // Log Snapshot
-        // =====================================================
-        public async Task LogSnapshotAsync(Dictionary<string, double> snapshot) {
-            if (!Config.Enabled) {
-                return;
-            }
-
-            string connStr =
-                "Server=192.168.0.125;Port=3306;Database=sigcore_data_logger;User=edward;Password=eddedd;ConnectionTimeout=5;DefaultCommandTimeout=10;";
-
-            using (MySqlConnection conn = new MySqlConnection(connStr)) {
-                await conn.OpenAsync();
-
-                // --- Ensure valid config_id ---
-                int configId = 1;
-                using (MySqlCommand checkCmd = new MySqlCommand("SELECT id FROM config_current ORDER BY id DESC LIMIT 1;", conn)) {
-                    object result = await checkCmd.ExecuteScalarAsync();
-                    if (result != null) {
-                        configId = Convert.ToInt32(result);
-                    } else {
-                        using (MySqlCommand insertCmd = new MySqlCommand(
-                            "INSERT INTO config_current (config_json, last_updated, schema_version) " +
-                            "VALUES (JSON_OBJECT('auto', TRUE), NOW(6), '1.0');", conn)) {
-                            await insertCmd.ExecuteNonQueryAsync();
-                        }
-
-                        using (MySqlCommand idCmd = new MySqlCommand("SELECT LAST_INSERT_ID();", conn)) {
-                            object idResult = await idCmd.ExecuteScalarAsync();
-                            configId = Convert.ToInt32(idResult);
-                        }
-
-                    }
-                }
-
-                // --- Build batch insert for all snapshot entries ---
-                DateTime timestamp = DateTime.UtcNow;
-                List<string> rows = new List<string>();
-                List<MySqlParameter> parameters = new List<MySqlParameter>();
-
-                foreach (KeyValuePair<string, double> kvp in snapshot) {
-                    rows.Add("(?, ?, ?, ?)");
-                    parameters.Add(new MySqlParameter { Value = timestamp });
-                    parameters.Add(new MySqlParameter { Value = configId });
-                    parameters.Add(new MySqlParameter { Value = kvp.Key });
-                    parameters.Add(new MySqlParameter { Value = double.IsNaN(kvp.Value) ? 0.0 : kvp.Value });
-                }
-
-                if (rows.Count == 0) {
-                    return;
-                }
-
-                string sql =
-                    "INSERT INTO data_log (`timestamp`, config_id, channel_name, value) VALUES " +
-                    string.Join(", ", rows);
-
-                try {
-                    using (MySqlCommand cmd = new MySqlCommand(sql, conn)) {
-                        cmd.Parameters.AddRange(parameters.ToArray());
-                        int inserted = await cmd.ExecuteNonQueryAsync();
-                    }
-                } catch (Exception ex) {
-                    EventLog.Error(
-                        "DataLogger",
-                        "SnapshotInsertFailure",
-                        "Data logger snapshot insert failed.",
-                        ex);
-                }
-            }
-        }
-
-        // =====================================================
-        // Support Routines
-        // =====================================================
+        // Legacy configuration payload only. The Core no longer writes process data.
         internal JObject GetConfig() {
             return Config.ToPayload();
         }
 
         internal void SetConfig(JObject payload) {
             Config.FromPayload(payload);
+            Config.Enabled = false;
+            Config.Status = "Data logging moved to Automation Settings";
         }
 
         internal string GetStatus() {

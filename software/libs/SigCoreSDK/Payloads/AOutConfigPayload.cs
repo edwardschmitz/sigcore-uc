@@ -1,6 +1,5 @@
 ﻿using Newtonsoft.Json.Linq;
 using System;
-using static SigCoreCommon.A_OUT;
 
 namespace SigCoreCommon.Payloads {
 
@@ -15,11 +14,11 @@ namespace SigCoreCommon.Payloads {
 
         public static (string Name, int Value)[] OutputModes {
             get {
-                Array values = Enum.GetValues(typeof(OutputMode));
+                Array values = Enum.GetValues(typeof(AnalogOutputMode));
                 (string, int)[] result = new (string, int)[values.Length];
 
                 for (int i = 0; i < values.Length; i++) {
-                    OutputMode m = (OutputMode)values.GetValue(i);
+                    AnalogOutputMode m = (AnalogOutputMode)values.GetValue(i);
                     result[i] = (m.ToString(), (int)m);
                 }
 
@@ -29,11 +28,11 @@ namespace SigCoreCommon.Payloads {
 
         public static (string Name, int Value)[] DisplayFormats {
             get {
-                Array values = Enum.GetValues(typeof(DisplayFormat));
+                Array values = Enum.GetValues(typeof(AnalogDisplayFormat));
                 (string, int)[] result = new (string, int)[values.Length];
 
                 for (int i = 0; i < values.Length; i++) {
-                    DisplayFormat d = (DisplayFormat)values.GetValue(i);
+                    AnalogDisplayFormat d = (AnalogDisplayFormat)values.GetValue(i);
                     result[i] = (d.ToString(), (int)d);
                 }
 
@@ -78,7 +77,7 @@ namespace SigCoreCommon.Payloads {
             get {
                 JToken token = _root["mode"];
                 if (token == null || token.Type != JTokenType.Integer)
-                    return (int)OutputMode.Voltage;
+                    return (int)AnalogOutputMode.Voltage;
 
                 return token.ToObject<int>();
             }
@@ -89,7 +88,7 @@ namespace SigCoreCommon.Payloads {
             get {
                 JToken token = _root["display"];
                 if (token == null || token.Type != JTokenType.Integer)
-                    return (int)DisplayFormat.FixedPoint;
+                    return (int)AnalogDisplayFormat.FixedPoint;
 
                 return token.ToObject<int>();
             }

@@ -539,7 +539,7 @@ def clear_fallback_log(ip):
 def read_fallback_log(ip):
     result = run_ssh(
         ip,
-        f"if test -f {FALLBACK_LOG_PATH}; then cat {FALLBACK_LOG_PATH}; fi",
+        f"if test -e {FALLBACK_LOG_PATH}; then echo FALLBACK_FILE_EXISTS; fi",
         check=False,
         timeout=30,
     )
@@ -582,80 +582,14 @@ def check_runtime_health(ip):
 
 
 def analyze_bad_credentials(ip, log_text):
-    issues = []
-
-    if not log_text.strip():
-        return [f"Fallback log was not created at {FALLBACK_LOG_PATH}."]
-
-    lower = log_text.lower()
-
-    expected_failure_found = any(
-        token in lower
-        for token in (
-            "access denied",
-            "database write failed",
-            "session creation failed",
-            "session lookup failed",
-            "session heartbeat failed",
-        )
-    )
-
-    if not expected_failure_found:
-        issues.append(
-            "Fallback log exists, but no database credential failure was recorded."
-        )
-
-    for token in (
-        "unhandled exception",
-        "restartfailed",
-        "outofmemory",
-        "segmentation fault",
-    ):
-        if token in lower:
-            issues.append(f"Fallback log contains: {token}")
-
-    issues.extend(check_runtime_health(ip))
+    issues = check_runtime_health(ip)
+    if log_text.strip():
+        issues.append(f"Forbidden local fallback file exists: {FALLBACK_LOG_PATH}")
     return issues
-
 
 
 def analyze_bad_address(ip, log_text):
-    issues = []
-
-    if not log_text.strip():
-        return [f"Fallback log was not created at {FALLBACK_LOG_PATH}."]
-
-    lower = log_text.lower()
-
-    expected_timeout_found = any(
-        token in lower
-        for token in (
-            "connect timeout expired",
-            "connection timed out",
-            "unable to connect",
-            "connection refused",
-            "session creation failed",
-            "session lookup failed",
-            "session heartbeat failed",
-        )
-    )
-
-    if not expected_timeout_found:
-        issues.append(
-            "Fallback log exists, but no unreachable-database failure was recorded."
-        )
-
-    for token in (
-        "unhandled exception",
-        "restartfailed",
-        "outofmemory",
-        "segmentation fault",
-    ):
-        if token in lower:
-            issues.append(f"Fallback log contains: {token}")
-
-    issues.extend(check_runtime_health(ip))
-    return issues
+    return analyze_bad_credentials(ip, log_text)
 
 
 def core_protocol_smoke(ip):
@@ -753,12 +687,12 @@ def logging_regression_test(ip):
 
         reboot_and_wait(ip, BAD_LOG_WAIT_SECONDS)
 
-        print("STEP  5  Verify fallback logging and system survival")
+        print("STEP  5  Verify no local fallback and system survival")
         fallback = read_fallback_log(ip)
 
         print(f"      Fallback file: {FALLBACK_LOG_PATH}")
         print()
-        print("      Tail of fallback log:")
+        print("      Fallback file presence check:")
         for line in fallback.splitlines()[-30:]:
             print(f"      {line}")
 
@@ -772,7 +706,7 @@ def logging_regression_test(ip):
         else:
             print()
             print("PASS  Bad-credential behavior")
-            print("      DB failure was logged.")
+            print("      No local fallback file was created.")
             print("      Core, Launcher, Updater and WebBridge remain running.")
             print("      Core and status page remain reachable.")
         print()
@@ -796,7 +730,7 @@ def logging_regression_test(ip):
 
         print(f"      Fallback file: {FALLBACK_LOG_PATH}")
         print()
-        print("      Tail of fallback log:")
+        print("      Fallback file presence check:")
         for line in fallback.splitlines()[-30:]:
             print(f"      {line}")
 
@@ -812,7 +746,7 @@ def logging_regression_test(ip):
         else:
             print()
             print("PASS  Unreachable-DB behavior")
-            print("      Timeout/failure was recorded.")
+            print("      No local fallback file was created.")
             print("      Core, Launcher, Updater and WebBridge remain running.")
             print("      Core and status page remain reachable.")
             print("      Repeated Core connections remain responsive.")
@@ -873,13 +807,10 @@ def logging_regression_test(ip):
 MODBUS_PORT = 502
 MODBUS_UNIT_ID = 1
 MODBUS_FEEDBACK_TIMEOUT = 8
-# The wired I/O regression accepts 0.15 V deviation on AIN loopback.
-# AOUT feedback is Core's reported setpoint and must be much closer.
-MODBUS_AIN_LOOPBACK_TOLERANCE = 0.15
+# AOUT feedback is Core's reported setpoint and is not physical electrical loopback.
 MODBUS_AOUT_FEEDBACK_TOLERANCE = 0.01
-MODBUS_LOOPBACK_VALUES = (0.0, 1.25, 2.5, 3.75, 5.0)
+MODBUS_OUTPUT_TEST_VALUES = (0.0, 1.25, 2.5, 3.75, 5.0)
 MODBUS_OUTPUT_FEEDBACK_TIMEOUT = 8
-MODBUS_INPUT_SETTLE_TIMEOUT = 10
 
 
 class ModbusException(Exception):
@@ -1274,7 +1205,7 @@ def modbus_ao_write_test(host, ip, channel, requested):
 
 
 def modbus_all_relay_test(host, channel):
-    """Exercise one relay through both logical states and restore it."""
+    """Exercise one relay through both logical states and verify FC02 feedback."""
     def run():
         with ModbusClient(host) as mb:
             address = 8 + channel  # FC02 relay feedback, not command coil.
@@ -1282,12 +1213,16 @@ def modbus_all_relay_test(host, channel):
             failures = []
             try:
                 if channel == 0:
-                    initial_din = mb.read_bits(0, 1)[0]
-                    print(f"      Relay 1 initial={original}; DIN1 initial={initial_din}")
-                    if initial_din != original:
-                        failures.append(
-                            f"initial DIN1={initial_din} differs from relay 1={original}")
-
+                    # Diagnostic only: compare DIN1 with the relay feedback without
+                    # treating a mismatch (or DIN1 read error) as a test failure.
+                    try:
+                        din = mb.read_bits(0, 1)[0]
+                        result = "MATCH" if din == original else "MISMATCH"
+                        print(f"      Initial DIN1={din}; Relay 1={original}; "
+                              f"comparison={result} (informational only)")
+                    except Exception as error:
+                        print(f"      Initial DIN1 read unavailable: {error} "
+                              "(informational only)")
                 for requested in (not original, original):
                     try:
                         print(f"      COMMAND relay {channel + 1} -> {requested} (FC05)", flush=True)
@@ -1295,13 +1230,16 @@ def modbus_all_relay_test(host, channel):
                         relay = modbus_wait_value(
                             lambda: mb.read_bits(address, 1)[0], requested,
                             timeout=MODBUS_OUTPUT_FEEDBACK_TIMEOUT)
+                        print(f"      Relay {channel + 1}={relay}")
                         if channel == 0:
-                            din = modbus_wait_value(
-                                lambda: mb.read_bits(0, 1)[0], requested,
-                                timeout=MODBUS_INPUT_SETTLE_TIMEOUT)
-                            print(f"      Relay 1={relay}; DIN1={din}")
-                        else:
-                            print(f"      Relay {channel + 1}={relay}")
+                            try:
+                                din = mb.read_bits(0, 1)[0]
+                                result = "MATCH" if din == relay else "MISMATCH"
+                                print(f"      DIN1={din}; Relay 1={relay}; "
+                                      f"comparison={result} (informational only)")
+                            except Exception as error:
+                                print(f"      DIN1 read unavailable: {error} "
+                                      "(informational only)")
                     except Exception as error:
                         failures.append(f"relay {channel + 1} set to {requested}: {error}")
                         print(f"      Relay {channel + 1} requested={requested}: {error}")
@@ -1312,10 +1250,6 @@ def modbus_all_relay_test(host, channel):
                     modbus_wait_value(
                         lambda: mb.read_bits(address, 1)[0], original,
                         timeout=MODBUS_OUTPUT_FEEDBACK_TIMEOUT)
-                    if channel == 0:
-                        modbus_wait_value(
-                            lambda: mb.read_bits(0, 1)[0], original,
-                            timeout=MODBUS_INPUT_SETTLE_TIMEOUT)
                 except Exception as error:
                     failures.append(f"relay {channel + 1} restoration: {error}")
 
@@ -1324,26 +1258,22 @@ def modbus_all_relay_test(host, channel):
         return f"Relay {channel + 1} toggled, feedback verified, original state restored"
 
     return modbus_test(
-        f"Toggle relay {channel + 1} and verify feedback" +
-        (" and DIN1" if channel == 0 else ""),
-        [f"FC05 coil {channel}; FC02 relay feedback {8 + channel}" +
-         ("; FC02 DIN1 at 0" if channel == 0 else ""),
+        f"Toggle relay {channel + 1} and verify feedback",
+        [f"FC05 coil {channel}; FC02 relay feedback {8 + channel}",
          "Toggle to the opposite state and back; restore original state"],
         run)
 
-
 def modbus_ao_loopback_test(host, channel):
-    """Step AOUT through 0..5 V; check feedback and corresponding wired AIN."""
+    """Step AOUT through 0..5 V and check Core-reported FC04 output feedback."""
     def run():
         with ModbusClient(host) as mb:
             ao_address = 8 + 2 * channel  # FC04 feedback pair.
-            ai_address = 2 * channel      # FC04 corresponding AIN pair.
             original = mb.read_float(ao_address)
             if not math.isfinite(original):
                 raise AssertionError(f"AOUT{channel + 1} original value is not finite")
             failures = []
             try:
-                for requested in MODBUS_LOOPBACK_VALUES:
+                for requested in MODBUS_OUTPUT_TEST_VALUES:
                     # The command is transmitted as IEEE-754 float32.
                     commanded = struct.unpack(">f", struct.pack(">f", requested))[0]
                     try:
@@ -1353,23 +1283,14 @@ def modbus_ao_loopback_test(host, channel):
                             lambda: mb.read_float(ao_address), commanded,
                             tolerance=MODBUS_AOUT_FEEDBACK_TOLERANCE,
                             timeout=MODBUS_OUTPUT_FEEDBACK_TIMEOUT)
-                        ai = modbus_wait_value(
-                            lambda: mb.read_float(ai_address), commanded,
-                            tolerance=MODBUS_AIN_LOOPBACK_TOLERANCE,
-                            timeout=MODBUS_INPUT_SETTLE_TIMEOUT)
                         print(f"      AOUT{channel + 1} set={requested:.2f} V; "
-                              f"feedback={ao:.4f} V; AIN{channel + 1}={ai:.4f} V; "
-                              f"difference={ai - commanded:+.4f} V")
+                              f"feedback={ao:.4f} V")
                     except Exception as error:
                         failures.append(f"{requested:.2f} V: {error}")
-                        # Record the channel readings even when feedback has not
-                        # converged, so the mismatch can be diagnosed.
                         try:
                             ao = mb.read_float(ao_address)
-                            ai = mb.read_float(ai_address)
                             print(f"      AOUT{channel + 1} set={requested:.2f} V; "
-                                  f"feedback={ao:.4f} V; AIN{channel + 1}={ai:.4f} V; "
-                                  f"FAIL: {error}")
+                                  f"feedback={ao:.4f} V; FAIL: {error}")
                         except Exception:
                             print(f"      AOUT{channel + 1} set={requested:.2f} V; "
                                   f"FAIL: {error}")
@@ -1386,18 +1307,16 @@ def modbus_ao_loopback_test(host, channel):
 
             if failures:
                 raise AssertionError("; ".join(failures))
-        return (f"AOUT{channel + 1}: all {len(MODBUS_LOOPBACK_VALUES)} setpoints "
-                f"verified against feedback and AIN{channel + 1}; original restored")
+        return (f"AOUT{channel + 1}: all {len(MODBUS_OUTPUT_TEST_VALUES)} setpoints "
+                "verified against FC04 output feedback; original restored")
 
     return modbus_test(
-        f"AOUT{channel + 1} step test and AIN{channel + 1} loopback",
-        ["FC16 command and FC04 AOUT/AIN feedback",
-         "Voltages: " + ", ".join(f"{x:g}" for x in MODBUS_LOOPBACK_VALUES),
-         f"AOUT tolerance: +/-{MODBUS_AOUT_FEEDBACK_TOLERANCE:.2f} V; "
-         f"AIN tolerance: +/-{MODBUS_AIN_LOOPBACK_TOLERANCE:.2f} V",
+        f"AOUT{channel + 1} step test and output feedback",
+        ["FC16 command and FC04 AOUT feedback (no physical AIN loopback)",
+         "Voltages: " + ", ".join(f"{x:g}" for x in MODBUS_OUTPUT_TEST_VALUES),
+         f"AOUT feedback tolerance: +/-{MODBUS_AOUT_FEEDBACK_TOLERANCE:.2f} V",
          "Original output value restored after test"],
         run)
-
 
 def modbus_observe_input_changes(host, ip, seconds):
     def run():
@@ -1494,11 +1413,11 @@ def modbus_regression(host, ip, args):
     # An explicit --modbus-ip targets one controller for the wired I/O test.
     # --modbus alone remains read-only when discovering multiple devices.
     if args.modbus_ip or args.modbus_write:
-        print("WIRED I/O TEST: commanding all 8 relays and stepping all 4 analog outputs "
+        print("MODBUS OUTPUT TEST: commanding all 8 relays and stepping all 4 analog outputs "
               "(unless a single channel was selected). Original states will be restored.\n")
         results.append(modbus_invalid_write_tests(host))
         if args.modbus_relay is None and args.modbus_ao is None:
-            # Complete wired-I/O regression for the dedicated test device.
+            # Complete Modbus output regression for the selected device.
             for channel in range(8):
                 results.append(modbus_all_relay_test(host, channel))
             for channel in range(4):

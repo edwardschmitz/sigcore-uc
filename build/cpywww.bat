@@ -34,5 +34,6 @@ echo Website deployment complete. No services restarted.
 exit /b 0
 
 :deployfail
+ssh %PI% "sudo rm -rf /tmp/sigcore-www-upload" >nul 2>&1
 echo ERROR: Website deployment failed.
 exit /b 1

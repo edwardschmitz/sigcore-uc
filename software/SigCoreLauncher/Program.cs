@@ -21,6 +21,7 @@ namespace SigCoreLauncher {
                 await launcher.RunAsync(shutdownSource.Token);
             } catch (OperationCanceledException) {
             } catch (Exception ex) {
+                Environment.ExitCode = 1;
                 log.Error(
                     "Lifecycle",
                     "FatalError",

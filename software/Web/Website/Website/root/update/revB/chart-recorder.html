@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SigCore UC | Chart Recorder</title>
-  <link rel="stylesheet" href="/css/site.css?v=8">
-  <link rel="stylesheet" href="/vendor/uplot/uPlot.min.css">
-  <link rel="stylesheet" href="/css/chart-recorder.css?v=1">
-  <script src="/js/site-nav.js?v=chart1" defer></script>
-  <script src="/vendor/uplot/uPlot.iife.min.js" defer></script>
-  <script src="/js/chart-recorder.js?v=6" defer></script>
+  <link rel="stylesheet" href="/configuration/css/site.css?v=8">
+  <link rel="stylesheet" href="/configuration/vendor/uplot/uPlot.min.css">
+  <link rel="stylesheet" href="/configuration/css/chart-recorder.css?v=1">
+  <script src="/configuration/js/site-nav.js?v=menu-20261209" defer></script>
+  <script src="/configuration/vendor/uplot/uPlot.iife.min.js" defer></script>
+  <script src="/configuration/js/chart-recorder.js?v=menu-20261209" defer></script>
 </head>
 <body>
 <header class="site-header" data-site-header></header>
@@ -33,8 +33,8 @@
   <div class="traces" id="traces"></div>
   <div class="toolbar scale-controls">
     <label><input type="checkbox" id="autoscale"> Auto-scale values</label>
-    <label>Min <input type="number" id="scale-min" step="any"></label>
     <label>Max <input type="number" id="scale-max" step="any"></label>
+    <label>Min <input type="number" id="scale-min" step="any"></label>
     <button id="apply-scale">Apply scale</button>
   </div>
   <details class="recorder-options">

@@ -1,4 +1,6 @@
-﻿using Newtonsoft.Json.Linq;
+﻿using OutputMode = SigCoreCommon.AnalogOutputMode;
+using DisplayFormat = SigCoreCommon.AnalogDisplayFormat;
+using Newtonsoft.Json.Linq;
 using SigCoreCommon.Payloads;
 using System;
 using System.Collections.Generic;
@@ -6,14 +8,6 @@ using System.Device.I2c;
 
 namespace SigCoreCommon {
     public class A_OUT : Mcp4728Driver {
-        public enum OutputMode {
-            Voltage,
-            PWM
-        }
-        public enum DisplayFormat {
-            FixedPoint = 0,
-            Scientific = 1,
-        }
 
         public class AnalogOutChannelConfig {
 

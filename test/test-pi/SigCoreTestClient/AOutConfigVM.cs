@@ -1,6 +1,7 @@
 ﻿using System;
 using System.ComponentModel;
 using static SigCoreCommon.A_OUT;
+using OutputMode = SigCoreCommon.AnalogOutputMode;
 
 namespace SigCoreTestClient {
     public class AOutConfigVM : INotifyPropertyChanged {

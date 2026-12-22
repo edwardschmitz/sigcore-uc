@@ -1,4 +1,9 @@
 @echo off
+rem Migration safeguard: do not publish the excised distribution before cutover qualification.
+if /I not "%SIGCORE_MIGRATION_RELEASE_APPROVED%"=="YES" (
+    echo ERROR: TestCentrix cutover not qualified for publication. Use build-package-local for local verification.
+    exit /b 1
+)
 setlocal EnableExtensions
 
 rem -------- Keep deployment output readable --------
@@ -12,7 +17,7 @@ rem  Run from:
 rem      sigcore-uc\build
 rem
 rem  Usage:
-rem      build-update 2.0.0
+rem      build-update 3.0.1
 rem
 rem  Stages only to Hostinger PRE-LAUNCH.
 rem  Promotion to the live revB folder is MANUAL.
@@ -22,12 +27,24 @@ set "REV=revB"
 set "VER=%~1"
 if "%VER%"=="" (
     echo ERROR: Version number is required.
-    echo Usage: build-update 2.0.0
+    echo Usage: build-update 3.0.1
+    exit /b 1
+)
+
+echo(%VER%| findstr /r /x "[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*" >nul
+if errorlevel 1 (
+    echo ERROR: Version must use x.y.z format.
+    exit /b 1
+)
+rem Major releases are installable upgrades, never distributed updates.
+echo(%VER%| findstr /r /x "[0-9][0-9]*\.0[0]*\.0[0]*" >nul
+if not errorlevel 1 (
+    echo ERROR: %VER% requires a coordinated installable upgrade. No distributed update was published.
     exit /b 1
 )
 
 rem -------- Paths --------
-set "REPO=C:\Users\eddie\OneDrive\Documents\GitHub\sigcore-uc"
+set "REPO=%~dp0.."
 set "BUILDER_PROJECT=%REPO%\software\SigCoreUpdateBuilder\SigCoreUpdateBuilder.csproj"
 
 set "BUILDER=%REPO%\build\update\Release\net8.0\SigCoreUpdateBuilder.exe"
@@ -35,7 +52,6 @@ set "SIGNING_KEY=%REPO%\keys\sigcore_private.pem"
 set "DEPLOY_KEY=%REPO%\keys\sigcore_deploy"
 set "NOTES=***"
 set "STAGING=%REPO%\build\update\updates\%REV%\%VER%"
-set "INSTALLERS=%REPO%\build\installers"
 set "GIT_TAG=%REV%-v%VER%"
 
 rem -------- Hostinger SFTP --------
@@ -47,8 +63,6 @@ rem Hostinger's domain web root. The hPanel File Manager labels this as
 rem public_html, but SSH/SFTP reaches it through domains\sigcoreuc.com.
 set "SFTP_REMOTE=/home/u637891956/domains/sigcoreuc.com/public_html/pre-launch/%REV%"
 set "SFTP_BATCH=%TEMP%\sigcore_sftp_%RANDOM%_%RANDOM%.txt"
-set "INSTALLER_BATCH=%TEMP%\sigcore_installers_%RANDOM%_%RANDOM%.txt"
-set "INSTALLER_REMOTE=/home/u637891956/domains/sigcoreuc.com/public_html/downloads"
 
 rem ============================================================
 echo(
@@ -89,17 +103,6 @@ git -C "%REPO%" rev-parse --is-inside-work-tree >nul 2>&1 || (
 git -C "%REPO%" rev-parse -q --verify "refs/tags/%GIT_TAG%" >nul 2>&1
 if not errorlevel 1 (
     echo ERROR: Git tag already exists: %GIT_TAG%
-    goto :failed
-)
-
-rem -------- Shared Windows components version --------
-echo(
-echo Checking Control Panel version...
-call "%~dp0change-control-panel-version.bat"
-set "VERSION_RESULT=%ERRORLEVEL%"
-if "%VERSION_RESULT%"=="1" goto :failed
-if not "%VERSION_RESULT%"=="0" if not "%VERSION_RESULT%"=="2" (
-    echo ERROR: Unexpected version manager return code: %VERSION_RESULT%
     goto :failed
 )
 
@@ -197,37 +200,8 @@ sftp -b "%SFTP_BATCH%" -i "%DEPLOY_KEY%" -P %SFTP_PORT% %SFTP_USER%@%SFTP_HOST% 
 
 if exist "%SFTP_BATCH%" del /q "%SFTP_BATCH%"
 
-rem -------- Publish Windows installers to the live website --------
-rem Each file uploads to a temporary filename first. mv -f then atomically
-rem replaces the live file; directory permissions are never copied or changed.
-rem Do not delete any remote files or mirror local deletions.
-echo(
-echo Publishing Windows installers to website...
-if not exist "%INSTALLERS%\ControlPanelSetup.exe" (
-    echo ERROR: Control Panel installer not found.
-    goto :failed
-)
-if not exist "%INSTALLERS%\SigCoreCommon.exe" (
-    echo ERROR: SigCoreCommon installer not found.
-    goto :failed
-)
-
-rem Validate the remote directory before uploading anything.
-ssh -o BatchMode=yes -i "%DEPLOY_KEY%" -p %SFTP_PORT% %SFTP_USER%@%SFTP_HOST% "test -d '%INSTALLER_REMOTE%'" || goto :failed
-
-set "INSTALLERS_SFTP=%INSTALLERS:\=/%"
-> "%INSTALLER_BATCH%" echo cd %INSTALLER_REMOTE%
->>"%INSTALLER_BATCH%" echo lcd "%INSTALLERS_SFTP%"
->>"%INSTALLER_BATCH%" echo put ControlPanelSetup.exe ControlPanelSetup.exe.uploading
->>"%INSTALLER_BATCH%" echo put SigCoreCommon.exe SigCoreCommon.exe.uploading
->>"%INSTALLER_BATCH%" echo bye
-sftp -b "%INSTALLER_BATCH%" -o BatchMode=yes -i "%DEPLOY_KEY%" -P %SFTP_PORT% %SFTP_USER%@%SFTP_HOST% || goto :failed
-if exist "%INSTALLER_BATCH%" del /q "%INSTALLER_BATCH%"
-
-rem Only publish when BOTH uploads completed. Rename each file in place.
-ssh -o BatchMode=yes -i "%DEPLOY_KEY%" -p %SFTP_PORT% %SFTP_USER%@%SFTP_HOST% "mv -f '%INSTALLER_REMOTE%/ControlPanelSetup.exe.uploading' '%INSTALLER_REMOTE%/ControlPanelSetup.exe' && mv -f '%INSTALLER_REMOTE%/SigCoreCommon.exe.uploading' '%INSTALLER_REMOTE%/SigCoreCommon.exe'" || goto :failed
-
-echo   Published ControlPanelSetup.exe and SigCoreCommon.exe
+rem Windows Control Panel and legacy Common installer are no longer published.
+rem SigCore.SDK is versioned independently; this command stages runtime updates only.
 
 rem -------- Tag only after the package was staged successfully --------
 git -C "%REPO%" tag -a "%GIT_TAG%" "%GIT_COMMIT%" -m "SigCore UC %REV% %VER% staged release" || (
@@ -265,7 +239,7 @@ if "%ERR%"=="0" set "ERR=1"
 echo(
 echo =========================================
 echo  GITHUB PUSH FAILED
-echo  The firmware was staged and installers published.
+echo  The firmware was staged.
 echo  The Git commit and tag exist locally.
 echo  Check which push failed before retrying.
 echo =========================================
@@ -276,12 +250,10 @@ endlocal & exit /b %ERR%
 set "ERR=%ERRORLEVEL%"
 if "%ERR%"=="0" set "ERR=1"
 if exist "%SFTP_BATCH%" del /q "%SFTP_BATCH%"
-if exist "%INSTALLER_BATCH%" del /q "%INSTALLER_BATCH%"
 echo(
 echo =========================================
 echo  BUILD / STAGING FAILED
 echo  Rev B update was not promoted to the live folder.
-echo  If installer publishing started, check the website installers.
 echo =========================================
 echo(
 endlocal & exit /b %ERR%

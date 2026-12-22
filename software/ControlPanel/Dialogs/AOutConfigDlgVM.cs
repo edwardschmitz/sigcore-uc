@@ -120,8 +120,8 @@ namespace ControlPanel.Dialogs {
             get { return _config; }
         }
 
-        public static A_OUT.OutputMode[] OutputModes {
-            get { return (A_OUT.OutputMode[])System.Enum.GetValues(typeof(A_OUT.OutputMode)); }
+        public static AnalogOutputMode[] OutputModes {
+            get { return (AnalogOutputMode[])System.Enum.GetValues(typeof(AnalogOutputMode)); }
         }
     }
 }

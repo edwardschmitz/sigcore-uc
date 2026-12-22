@@ -19,15 +19,15 @@ import clr
 from System import UInt32
 
 # Resolve the library relative to this script, not the working directory.
-# Supports both Common/Examples/ and a script placed beside SigCoreCommon.dll.
+# Supports both Common/Examples/ and a script placed beside SigCoreSDK.dll.
 SCRIPT_DIR = Path(__file__).resolve().parent
-LIB_DIR = SCRIPT_DIR if (SCRIPT_DIR / "SigCoreCommon.dll").is_file() else SCRIPT_DIR.parent
-if not (LIB_DIR / "SigCoreCommon.dll").is_file():
-    raise FileNotFoundError(f"SigCoreCommon.dll not found in {LIB_DIR}")
+LIB_DIR = SCRIPT_DIR if (SCRIPT_DIR / "SigCoreSDK.dll").is_file() else SCRIPT_DIR.parent
+if not (LIB_DIR / "SigCoreSDK.dll").is_file():
+    raise FileNotFoundError(f"SigCoreSDK.dll not found in {LIB_DIR}")
 
 import sys
 sys.path.insert(0, str(LIB_DIR))
-clr.AddReference("SigCoreCommon")
+clr.AddReference("SigCoreSDK")
 from SigCoreCommon import SigCoreSystem
 
 # Connection settings. Use the IP address you successfully tested.

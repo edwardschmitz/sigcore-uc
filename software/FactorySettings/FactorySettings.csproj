@@ -16,8 +16,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\ControlPanel\ControlPanel.csproj" />
-    <ProjectReference Include="..\libs\SigCoreCommon\SigCoreCommon.csproj" />
+    <ProjectReference Include="..\libs\SigCoreDesktopSupport\SigCoreDesktopSupport.csproj" />
+    <ProjectReference Include="..\libs\SigCoreSDK\SigCoreSDK.csproj" />
   </ItemGroup>
 
 </Project>

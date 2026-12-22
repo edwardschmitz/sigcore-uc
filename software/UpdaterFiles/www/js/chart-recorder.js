@@ -2,9 +2,9 @@
   'use strict';
   const el = id => document.getElementById(id);
   const colorsFallback = ['#2563eb', '#dc2626', '#16a34a', '#a855f7'];
-  const historyPath = '/api/chart-history.php';
-  const configPath = '/api/chart-config.php';
-  const statePath = '/api/state.php'; // Existing website API, unchanged.
+  const historyPath = '/configuration/api/chart-history.php';
+  const configPath = '/configuration/api/chart-config.php';
+  const statePath = '/configuration/api/state.php'; // Existing website API, unchanged.
   const maxSamples = 2000;
   let config, chart, data, startMs, durationMs, visibleSamples = 800;
   let live = true, dragX = null, updating = false, refreshPending = false;

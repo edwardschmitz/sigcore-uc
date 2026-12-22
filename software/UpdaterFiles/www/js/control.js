@@ -19,7 +19,7 @@
   const parseResponse=async r=>{const raw=await r.text();let data;try{data=JSON.parse(raw);}catch{throw new Error(`HTTP ${r.status}: unexpected response`);}if(!r.ok)throw new Error(data.error||`HTTP ${r.status}`);return data;};
   async function send(operation,payload) {
     if(!connected)throw new Error('Core disconnected');
-    const r=await fetch(`/api/control.php?operation=${encodeURIComponent(operation)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),cache:'no-store'});
+    const r=await fetch(`/configuration/api/control.php?operation=${encodeURIComponent(operation)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),cache:'no-store'});
     await parseResponse(r);
     // No optimistic UI change; subscription state is the authority.
   }
@@ -70,7 +70,7 @@
     // Sequential requests avoid a burst of heavy configuration messages on Core's TCP channel.
     for(const {kind,i} of tasks){
       try{
-        const r=await fetch(`/api/config.php?kind=${kind}&channel=${i}`,{cache:'no-store'});
+        const r=await fetch(`/configuration/api/config.php?kind=${kind}&channel=${i}`,{cache:'no-store'});
         cfg[kind][i]=await parseResponse(r);
         updateLabels();
         // The first state poll may finish before relay configuration loads.
@@ -128,7 +128,7 @@
   async function poll(){
     if(pending)return;pending=true;
     try{
-      const r=await fetch('/api/state.php',{cache:'no-store'});const s=await parseResponse(r);connected=s.connection?.connected===true;
+      const r=await fetch('/configuration/api/state.php',{cache:'no-store'});const s=await parseResponse(r);connected=s.connection?.connected===true;
       refs.relay.forEach((ref,i)=>{
         const v=s.relays?.[i];const next=typeof v==='boolean'?v:null;
         ref.state=next;

@@ -63,7 +63,8 @@ namespace SigCoreCommon {
 
         public void UnpackConfig(JObject payload) {
             uint channel = payload.Value<uint>("channel");
-            configs[channel].UnpackConfig(payload);
+            lock (configs[channel].Lock)
+                configs[channel].UnpackConfig(payload);
         }
 
         public JObject PackConfig(uint channel) => configs[channel].PackConfig(channel);
@@ -76,7 +77,9 @@ namespace SigCoreCommon {
         }
 
         public JObject PackCurVal(uint channel) {
-            JObject values = configs[channel].PackCurVals();
+            JObject values;
+            lock (configs[channel].Lock)
+                values = configs[channel].PackCurVals();
             if (values == null || values.Count == 0)
                 return null;
 
@@ -103,7 +106,8 @@ namespace SigCoreCommon {
 
         public void UnpackCurVal(JObject payload) {
             uint channel = payload.Value<uint>("channel");
-            configs[channel].UnpackCurValsToObj(payload);
+            lock (configs[channel].Lock)
+                configs[channel].UnpackCurValsToObj(payload);
         }
 
         internal void Reset(uint channel) => loops[channel].Reset();
@@ -236,6 +240,11 @@ namespace SigCoreCommon {
 
                 if (HasChanged("ramp", Ramp))
                     values["ramp"] = Ramp;
+
+                if (HasChanged("pvMin", PVMin)) values["pvMin"] = PVMin;
+                if (HasChanged("pvMax", PVMax)) values["pvMax"] = PVMax;
+                if (HasChanged("outputMin", OutputMin)) values["outputMin"] = OutputMin;
+                if (HasChanged("outputMax", OutputMax)) values["outputMax"] = OutputMax;
 
                 if (values.Count == 0)
                     return null;

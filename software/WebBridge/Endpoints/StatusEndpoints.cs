@@ -86,35 +86,8 @@ internal static class StatusEndpoints {
             }
         });
         
-        app.MapGet("/api/logs", async () => {
-            const string logPath = "/tmp/sigcore-log/log.txt";
-            const int maxBytes = 2 * 1024 * 1024;
-        
-            try {
-                using FileStream stream = new FileStream(logPath, FileMode.Open, FileAccess.Read,
-                    FileShare.ReadWrite | FileShare.Delete);
-                long start = Math.Max(0, stream.Length - maxBytes);
-                stream.Seek(start, SeekOrigin.Begin);
-        
-                // A tail may begin inside a log record; skip that partial line.
-                if (start > 0) {
-                    int current;
-                    while ((current = stream.ReadByte()) != -1 && current != '\n') { }
-                }
-        
-                using MemoryStream buffer = new MemoryStream();
-                await stream.CopyToAsync(buffer);
-                return Results.Bytes(buffer.ToArray(), "text/plain; charset=utf-8");
-            } catch (FileNotFoundException) {
-                return Results.NotFound("Text log is not available.");
-            } catch (DirectoryNotFoundException) {
-                return Results.NotFound("Text log is not available.");
-            } catch (Exception ex) {
-                log.Error("API", "LogsFailure", $"/api/logs failed: {ex}", "Program.cs");
-                return Results.StatusCode(StatusCodes.Status500InternalServerError);
-            }
-        });
-        
+        app.MapGet("/api/logs", () => Results.Text("Device text logging has been retired. Use MySQL event logs.", statusCode: 410));
+
         // Dashboard network information; never expose the Wi-Fi pre-shared key.
         app.MapGet("/api/network", async () => {
             if (core.ConnectionState != SigCoreConnectionState.Connected)
