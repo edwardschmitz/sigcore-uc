@@ -12,7 +12,7 @@ namespace SigCoreServer {
         HardwareManager hardwareManager;
         OsManager osManager;
 
-        private readonly ConcurrentDictionary<ISession, bool> _subscribers = new ConcurrentDictionary<ISession, bool>();
+        private readonly ConcurrentDictionary<ISession, SubscriptionDelivery> _subscribers = new ConcurrentDictionary<ISession, SubscriptionDelivery>();
         private static readonly Log _log = new Log();
 
         public CommandDispatcher(HardwareManager hwMan, OsManager osMan) {
@@ -200,23 +200,53 @@ namespace SigCoreServer {
 
 
         public SigCoreMessage HandleSubscribe(JObject payload, ulong msgId, ISession session) {
-            bool added = _subscribers.TryAdd(session, true);
-            if (session is ClientSession clientSession)
-                clientSession.MarkSubscribed();
+            var delivery = new SubscriptionDelivery(session, () => {
+                if (session is ClientSession client)
+                    client.Close();
+                else
+                    RemoveSubscriber(session);
+            });
+            bool added = _subscribers.TryAdd(session, delivery);
+            if (added) {
+                if (session is ClientSession clientSession)
+                    clientSession.MarkSubscribed();
+                try {
+                    // Read actual channel values for this subscriber. Preserve
+                    // the global change-only notification state for all others.
+                    var snapshot = SubscriptionSnapshot.Capture(
+                        hardwareManager.GetDIn,
+                        hardwareManager.GetAnalogIn,
+                        hardwareManager.GetRelayOutput,
+                        hardwareManager.GetAOutValue,
+                        ch => hardwareManager.GetPIDCurVal(ch, true),
+                        hardwareManager.GetLoggerStatus,
+                        hardwareManager.IsLoggingEnabled);
+                    if (!delivery.SendInitialAsync(snapshot).GetAwaiter().GetResult()) {
+                        RemoveSubscriber(session);
+                        return null;
+                    }
+                } catch {
+                    RemoveSubscriber(session);
+                    if (session is ClientSession client)
+                        client.Close();
+                    throw;
+                }
+            }
 
             _log.Info(
                 "Subscription",
                 added ? "Subscribed" : "SubscribeRepeated",
                 $"Session {session.SessionID} subscribed to server notifications.");
 
-            return null; 
+            return null;
         }
 
         public void RemoveSubscriber(ISession session) {
             if (session == null)
                 return;
 
-            if (_subscribers.TryRemove(session, out _)) {
+            if (_subscribers.TryRemove(session, out SubscriptionDelivery delivery)) {
+                delivery.Cancel();
                 if (session is ClientSession clientSession)
                     clientSession.MarkUnsubscribed();
                 _log.Info(
@@ -332,7 +362,7 @@ namespace SigCoreServer {
             foreach (var kvp in _subscribers) {
                 ISession session = kvp.Key;
                 if (session.IsConnected)
-                    await session.SendOrDiscard(msg);
+                    await kvp.Value.PublishAsync(msg);
             }
         }
 

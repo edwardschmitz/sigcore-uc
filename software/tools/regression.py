@@ -1015,7 +1015,7 @@ def modbus_write_via_webbridge(ip, kind, channel, value):
         raise AssertionError(f"WebBridge rejected {kind} command: {answer}")
 
 
-def modbus_protocol_tests(host):
+def modbus_protocol_tests(host, read_only=False):
     results = []
 
     results.append(modbus_test(
@@ -1059,8 +1059,9 @@ def modbus_protocol_tests(host):
             (struct.pack(">BHH", 4, 0, 0), 3),
             (struct.pack(">BHH", 1, 0, 8), 1),  # command coils write-only
             (struct.pack(">BHH", 3, 0, 8), 1),  # holding registers write-only
-            (struct.pack(">BHH", 6, 0, 0), 1),  # unsupported write function
         ]
+        if not read_only:
+            cases.append((struct.pack(">BHH", 6, 0, 0), 1))  # unsupported write function
         with ModbusClient(host) as mb:
             for pdu, code in cases:
                 mb.expect_exception(pdu, code)
@@ -1404,7 +1405,8 @@ def modbus_regression(host, ip, args):
     print("MODBUS REGRESSION")
     print("==================================================")
     print(f"Host: {host}; Port: {MODBUS_PORT}; Unit ID: {MODBUS_UNIT_ID}\n")
-    results = modbus_protocol_tests(host)
+    results = modbus_protocol_tests(host, read_only=(args.modbus_read_only or
+                                                    not (args.modbus_ip or args.modbus_write)))
     if args.modbus_compare:
         results.append(modbus_compare_core(host, ip))
     if args.modbus_observe_seconds:
@@ -1412,7 +1414,7 @@ def modbus_regression(host, ip, args):
             host, ip, args.modbus_observe_seconds))
     # An explicit --modbus-ip targets one controller for the wired I/O test.
     # --modbus alone remains read-only when discovering multiple devices.
-    if args.modbus_ip or args.modbus_write:
+    if (args.modbus_ip or args.modbus_write) and not args.modbus_read_only:
         print("MODBUS OUTPUT TEST: commanding all 8 relays and stepping all 4 analog outputs "
               "(unless a single channel was selected). Original states will be restored.\n")
         results.append(modbus_invalid_write_tests(host))
@@ -1459,6 +1461,8 @@ def parse_args():
     parser.add_argument("--modbus-ip", metavar="IP",
                         help="Run Modbus tests and physically exercise all relays and AOUT/AIN "
                              "loops on this single controller")
+    parser.add_argument("--modbus-read-only", action="store_true",
+                        help="Only read I/O, even with --modbus-ip; no writes or reboots")
     parser.add_argument("--modbus-compare", action="store_true",
                         help="Compare Modbus I/O with Core state through SSH and WebBridge")
     parser.add_argument("--modbus-observe-seconds", metavar="SECONDS", type=int,
@@ -1479,8 +1483,12 @@ def parse_args():
     args = parser.parse_args()
     if not args.modbus and not args.modbus_ip and (args.modbus_compare or
             args.modbus_observe_seconds or args.modbus_write or
-            args.modbus_reboot or args.modbus_core_outage):
+            args.modbus_reboot or args.modbus_core_outage or args.modbus_read_only):
         parser.error("Modbus options require --modbus or --modbus-ip")
+    if args.modbus_read_only and (args.modbus_write or args.modbus_relay is not None
+                                  or args.modbus_ao is not None or args.modbus_ao_value is not None
+                                  or args.modbus_core_outage or args.modbus_reboot or args.logging_ip):
+        parser.error("--modbus-read-only cannot be combined with output writes, outages or reboots")
     if args.modbus_write:
         if not args.modbus_ip:
             parser.error("--modbus-write requires --modbus-ip to select exactly one device")

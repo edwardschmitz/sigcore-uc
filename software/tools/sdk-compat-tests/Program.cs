@@ -1,4 +1,5 @@
 using SigCoreCommon;
+using SigCoreServer;
 using Newtonsoft.Json.Linq;
 
 static void Check(bool value, string message)
@@ -70,4 +71,86 @@ try {
     Check(activationBlocked, "Explicit activation of another major is rejected before touching the filesystem");
 } finally {
     Directory.Delete(fixture, recursive: true);
+}
+
+// Verify fresh subscribers receive a complete protocol snapshot, even if
+// every channel is stationary. No board, network, or output writes.
+var baseline = SubscriptionSnapshot.Capture(
+    ch => ch == 7, ch => ch + 0.125, ch => ch == 5,
+    ch => (ch + 0.25, ch == 0),
+    ch => new JObject { ["channel"] = ch, ["values"] = new JObject {
+        ["sp"] = 42, ["pv"] = 41, ["out"] = 3.0, ["auto"] = false,
+        ["dev"] = 1, ["tol"] = 2, ["rampTime"] = 30, ["rampTarget"] = 43,
+        ["ramp"] = false, ["pvMin"] = 0, ["pvMax"] = 100,
+        ["outputMin"] = 0, ["outputMax"] = 5
+    }},
+    () => "Idle", () => false);
+Check(baseline.Count == 19, "Initial snapshot contains 19 existing protocol messages");
+using var snapshotClient = new SigCoreSystem();
+bool[]? receivedDin = null;
+double[]? receivedAin = null;
+var receivedRelays = new Dictionary<uint, bool>();
+var receivedAout = new Dictionary<uint, double>();
+var receivedSetPoints = new Dictionary<uint, double>();
+string? receivedLogger = null;
+snapshotClient.DigitalInChanged += v => receivedDin = v;
+snapshotClient.AnalogInChanged += v => receivedAin = v;
+snapshotClient.RelayChanged += (n, v) => receivedRelays[n] = v;
+snapshotClient.AnalogOutChanged += (n, v, a) => receivedAout[n] = v;
+snapshotClient.PIDSPChanged += (n, v) => receivedSetPoints[n] = v;
+snapshotClient.LoggerStatusChanged += (v, active) => receivedLogger = v;
+foreach (var notification in baseline)
+    SigCoreProtocol.Decode(SigCoreProtocol.Encode(notification)).Dispatch(snapshotClient, null!);
+Check(receivedDin is { Length: 8 } && receivedDin[7],
+    "Stationary DIN snapshot dispatches all eight inputs");
+Check(receivedAin is { Length: 4 } && receivedAin[3] == 3.125,
+    "Stationary AIN snapshot dispatches all four inputs");
+Check(receivedRelays.Count == 8 && receivedRelays[5] &&
+      receivedAout.Count == 4 && receivedAout[3] == 3.25,
+    "Initial relay and analog output feedback is complete");
+Check(receivedSetPoints.Count == 4 && receivedSetPoints.Values.All(v => v == 42) &&
+      receivedLogger == "Idle",
+    "All unchanged PID setpoints and logging status are delivered");
+
+var testSession = new SnapshotTestSession();
+var subscription = new SubscriptionDelivery(testSession, () => testSession.Close());
+var firstDelta = SigCoreMessage.CreateRelayChangeAlert(5, false);
+var secondDelta = SigCoreMessage.CreateRelayChangeAlert(5, true);
+await subscription.PublishAsync(firstDelta);
+Check(testSession.Messages.Count == 0, "Notifications wait until baseline delivery");
+testSession.OnSend = msg => {
+    if (ReferenceEquals(msg, baseline[0]))
+        subscription.PublishAsync(secondDelta).GetAwaiter().GetResult();
+};
+Check(await subscription.SendInitialAsync(baseline), "Complete baseline delivery succeeds");
+Check(testSession.Messages.SequenceEqual(baseline.Concat(new[] { firstDelta, secondDelta })),
+    "Concurrent notifications follow baseline in order");
+var latestDelta = SigCoreMessage.CreateRelayChangeAlert(5, false);
+await subscription.PublishAsync(latestDelta);
+Check(ReferenceEquals(testSession.Messages.Last(), latestDelta), "Steady-state deltas still pass through");
+var lateSession = new SnapshotTestSession();
+var lateSubscription = new SubscriptionDelivery(lateSession, () => lateSession.Close());
+Check(await lateSubscription.SendInitialAsync(baseline) &&
+      lateSession.Messages.SequenceEqual(baseline),
+    "A later subscriber gets its own independent complete baseline");
+var slowSession = new SnapshotTestSession();
+var slowSubscription = new SubscriptionDelivery(slowSession, () => slowSession.Close());
+for (int n = 0; n <= SubscriptionDelivery.MaxPending; n++)
+    await slowSubscription.PublishAsync(firstDelta);
+Check(!slowSession.IsConnected && !await slowSubscription.SendInitialAsync(baseline),
+    "A stalled initial subscription is disconnected rather than dropping deltas");
+
+sealed class SnapshotTestSession : ISession {
+    public uint SessionID { get; set; }
+    public bool IsCommander { get; set; }
+    public bool IsConnected { get; private set; } = true;
+    public List<SigCoreMessage> Messages { get; } = new();
+    public Action<SigCoreMessage>? OnSend;
+    public Task Send(SigCoreMessage message) {
+        Messages.Add(message);
+        OnSend?.Invoke(message);
+        return Task.CompletedTask;
+    }
+    public Task SendOrDiscard(SigCoreMessage message) => Send(message);
+    public void Close() => IsConnected = false;
 }
